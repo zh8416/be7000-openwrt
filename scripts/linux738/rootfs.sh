@@ -36,6 +36,13 @@ mapfile -t km < kmods
 test "${#km[@]}" = "$(grep -c '^kmod-' installed.before)"
 test "${#km[@]}" -gt 50
 sed -i "s/$old/$abi/g" root/etc/{apk/world,be7000-release,apk/repositories.d/customfeeds.list}
+# This ABI's target feed is published by this fork, not by upstream. Point only
+# that ABI-specific line at our Pages; leave the shared upstream base/luci
+# feeds untouched so they keep resolving.
+sed -i "/ipq95xx\/$abi\/packages/s|https://timofey-maykov.github.io|https://zh8416.github.io|" \
+    root/etc/apk/repositories.d/customfeeds.list
+grep -F "https://zh8416.github.io/be7000-openwrt/feed/targets/qualcommbe/ipq95xx/$abi/packages/packages.adb" \
+    root/etc/apk/repositories.d/customfeeds.list
 # Expose the fork's honk feed in the full-rebuild path too, matching the
 # maintenance path. The index is signed with the same key trusted by rootfs.
 mkdir -p root/etc/apk/repositories.d
