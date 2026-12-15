@@ -60,8 +60,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh release download "$VER" -R "$GITHUB_REPOSITORY" \
-            -p "$SRC_ASSET" -D "$RUNNER_TEMP/src"
+          mkdir -p "$RUNNER_TEMP/src"
+          # A release-published event can fire before gh release create has
+          # finished uploading every asset. Wait for the source tarball.
+          for i in $(seq 1 40); do
+            if gh release download "$VER" -R "$GITHUB_REPOSITORY" \
+                -p "$SRC_ASSET" -D "$RUNNER_TEMP/src" 2>"$RUNNER_TEMP/dl.err"; then
+              break
+            fi
+            if [ "$i" = 40 ]; then
+              cat "$RUNNER_TEMP/dl.err" >&2
+              exit 1
+            fi
+            sleep 15
+          done
           ls -la "$RUNNER_TEMP/src"
           mkdir -p "$RUNNER_TEMP/extract"
           tar --zstd -xf "$RUNNER_TEMP/src/$SRC_ASSET" -C "$RUNNER_TEMP/extract"
