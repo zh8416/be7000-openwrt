@@ -134,7 +134,8 @@ jobs:
             git checkout -q -B gh-pages FETCH_HEAD
             rm -rf "$DIR"
             mkdir -p "$DIR"
-            cp "$RUNNER_TEMP/out"/* "$DIR/"
+            # only publish files, not intermediate dirs (root/, pkgs/)
+            find "$RUNNER_TEMP/out" -maxdepth 1 -type f -exec cp {} "$DIR/" \;
             git add -A "$DIR"
             if git diff --cached --quiet; then
               echo "feed unchanged"
