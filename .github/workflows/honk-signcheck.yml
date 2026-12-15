@@ -1,0 +1,47 @@
+name: honk signcheck (diagnostic)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify firmware trust chain for honk feed
+        run: |
+          set -eu
+          mkdir -p /tmp/fw /tmp/honk /tmp/keys
+          base="https://zh8416.github.io/be7000-openwrt"
+          fw="$base/firmware/v1.6.7/openwrt-qualcommbe-ipq95xx-xiaomi_be7000-squashfs-universal-sysupgrade.bin"
+          echo "=== download firmware ($(basename "$fw")) ==="
+          curl -fsSL --max-time 300 "$fw" -o /tmp/fw/fw.bin
+          ls -la /tmp/fw/fw.bin
+          echo "=== arch ==="
+          tar -xOf /tmp/fw/fw.bin sysupgrade-xiaomi_be7000/root > /tmp/fw/root.sq
+          unsquashfs -quiet -no-progress -d /tmp/fw/root /tmp/fw/root.sq
+          echo "--- /etc/apk/arch ---"
+          cat /tmp/fw/root/etc/apk/arch
+          echo "--- keys in firmware ---"
+          ls -la /tmp/fw/root/etc/apk/keys/
+          echo "--- honk source present? ---"
+          grep -ri 'feed/honk' /tmp/fw/root/etc/apk/repositories.d/ || echo "NOT PRESENT (expected)"
+          echo "=== download honk feed index + packages ==="
+          curl -fsSL --max-time 60 "$base/feed/honk/aarch64_cortex-a73/packages.adb" -o /tmp/honk/packages.adb
+          curl -fsSL --max-time 120 "$base/feed/honk/aarch64_cortex-a73/honk-2026.12.04.4-r1-a73.apk" -o /tmp/honk/honk.apk
+          curl -fsSL --max-time 60 "$base/feed/honk/aarch64_cortex-a73/luci-app-honk-2026.12.04.3-r1-a73.apk" -o /tmp/honk/luci.apk
+          ls -la /tmp/honk/
+          echo "=== verify honk feed against FIRMWARE keys ==="
+          docker run --rm \
+            -v /tmp/fw/root/etc/apk/keys:/fwkeys:ro \
+            -v /tmp/honk:/honk:ro \
+            alpine:edge sh -ec '
+              apk add -q --no-cache apk-tools
+              echo "--- verify index ---"
+              apk verify --keys-dir /fwkeys /honk/packages.adb && echo "INDEX OK"
+              echo "--- verify packages ---"
+              apk verify --keys-dir /fwkeys /honk/honk.apk /honk/luci.apk && echo "PACKAGES OK"
+            '
+          echo "=== SIGCHECK DONE ==="
