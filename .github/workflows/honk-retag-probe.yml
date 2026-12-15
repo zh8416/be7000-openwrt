@@ -25,10 +25,12 @@ jobs:
             -p '*universal-sysupgrade.bin' -D /tmp/firmware
           ls -la /tmp/pkgs /tmp/firmware
 
-      - name: Checkout probe script
+      - name: Checkout scripts
         uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/honk-retag-probe3.sh
+          sparse-checkout: |
+            scripts/honk-retag.sh
+            scripts/honk-retag-probe3.sh
           sparse-checkout-cone-mode: false
 
       - name: Prepare key
@@ -46,8 +48,12 @@ jobs:
             -v "$PWD/scripts:/scripts:ro" \
             -v "/tmp/pkgs:/in:ro" \
             -v "/tmp/work:/work" \
+            -v "/tmp/out:/out" \
             -v "/tmp/key.pem:/key.pem:ro" \
             alpine:edge sh -ec '
-              sh /scripts/honk-retag-probe3.sh
+              apk add -q --no-cache apk-tools openssl
+              sh /scripts/honk-retag.sh
             '
           rm -f /tmp/key.pem
+          echo "=== output packages ==="
+          ls -la /tmp/out
