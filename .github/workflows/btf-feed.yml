@@ -1,0 +1,121 @@
+name: btf feed
+
+# Build a detached Linux 7.3.8 kernel BTF for honk's CO-RE eBPF and publish it
+# into the SAME feed/honk/aarch64_cortex-a73 index the firmware already trusts.
+# We rebuild a shadow vmlinux from the exact kernel source + .config shipped in
+# the firmware's release tarball, flip on DEBUG_INFO_BTF, and pahole-encode a
+# detached BTF. The real kernel, its 633d kmod ABI and the module feed are
+# untouched. Result: one 'apk add vmlinux-btf' drops the BTF where honk looks.
+#
+# Because the feed index is shared with honk-feed.yml, this workflow rebuilds
+# packages.adb from honk's two apks plus the BTF apk so nothing is lost.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: honk-feed
+  cancel-in-progress: false
+
+env:
+  VER: 1.6.7
+  SRC_ASSET: beam-wrt-v1.6.7-linux7.3.8-source.tar.zst
+  DIR: feed/honk/aarch64_cortex-a73
+
+jobs:
+  btf:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: Install build tools
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y dwarves build-essential bc bison flex libelf-dev \
+            libssl-dev libncurses-dev zstd rsync openssl apk-tools
+
+      - name: Checkout build script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/build-vmlinux-btf.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare signing key
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$APK_SIGNING_KEY" ] || { echo "APK_SIGNING_KEY not set" >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          umask 022
+
+      - name: Download firmware source tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download "$VER" -R "$GITHUB_REPOSITORY" \
+            -p "$SRC_ASSET" -D "$RUNNER_TEMP/src"
+          ls -la "$RUNNER_TEMP/src"
+          mkdir -p "$RUNNER_TEMP/extract"
+          tar --zstd -xf "$RUNNER_TEMP/src/$SRC_ASSET" -C "$RUNNER_TEMP/extract"
+
+      - name: Build BTF and package
+        env:
+          JOBS: 4
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/out"
+          sh "$GITHUB_WORKSPACE/scripts/build-vmlinux-btf.sh" \
+            "$RUNNER_TEMP/extract" "$RUNNER_TEMP/out" "$RUNNER_TEMP/key.pem"
+
+      - name: Merge honk packages and rebuild shared index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/$DIR"
+          for f in VERSION \
+            honk-2026.12.04.4-r1-a73.apk \
+            luci-app-honk-2026.12.04.3-r1-a73.apk; do
+            curl -fsSL --max-time 180 "$base/$f" -o "$RUNNER_TEMP/out/$f"
+          done
+          cd "$RUNNER_TEMP/out"
+          # vmlinux-btf is published by this workflow; honk apks come from the feed.
+          apk mkndx --allow-untrusted --sign-key "$RUNNER_TEMP/key.pem" \
+            --output packages.adb vmlinux-btf-*.apk honk-*.apk luci-app-honk-*.apk
+          echo "7.3.8" > BTF_VERSION
+          ls -la
+
+      - name: Publish to gh-pages feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+          cd pages
+          git sparse-checkout set --no-cone "/$DIR/"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q --filter=blob:none --depth 1 origin gh-pages
+            git checkout -q -B gh-pages FETCH_HEAD
+            rm -rf "$DIR"
+            mkdir -p "$DIR"
+            cp "$RUNNER_TEMP/out"/* "$DIR/"
+            git add -A "$DIR"
+            if git diff --cached --quiet; then
+              echo "feed unchanged"
+              exit 0
+            fi
+            git commit -q -m "feed: add Linux 7.3.8 detached BTF for honk"
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
