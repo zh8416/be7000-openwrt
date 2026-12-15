@@ -1,0 +1,121 @@
+name: honk feed
+
+# Publish kenzok8/openwrt-honk built for aarch64_generic as native
+# aarch64_cortex-a73 packages for the BE7000. The honk core is the same generic
+# aarch64 musl binary used for a53/a72/a76, so it runs on the A73 natively;
+# luci-app-honk is noarch. We only rebuild the apk container with the a73 arch
+# tag (honk-retag.sh keeps all files, deps, provides and maintainer scripts),
+# sign with our own key, and publish to feed/honk/aarch64_cortex-a73.
+#
+# NOTE: honk needs kernel BTF to actually start. Until a 7.3.8 BTF package is
+# provided, installing these packages alone will not make honk runnable.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if the feed already holds this release"
+        type: boolean
+        default: false
+
+concurrency:
+  group: honk-feed
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: kenzok8/openwrt-honk
+  TAG: v2026.12.04.4
+  ARCH: aarch64_cortex-a73
+  DIR: feed/honk/aarch64_cortex-a73
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Latest upstream version
+        id: ver
+        run: |
+          ver="${TAG#v}"
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "honk upstream $TAG -> $ver"
+
+      - name: Checkout retag script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/honk-retag.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Download generic packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p pkgs
+          gh release download "$TAG" -R "$UPSTREAM" \
+            -p '*aarch64_generic.apk' -D pkgs
+          ls -la pkgs
+          test -n "$(ls pkgs/*.apk 2>/dev/null)"
+
+      - name: Prepare key
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$APK_SIGNING_KEY" ] || { echo "APK_SIGNING_KEY not set" >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          umask 022
+
+      - name: Retag, resign, index
+        run: |
+          set -eu
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/pkgs:/in:ro" \
+            -v "$PWD/out:/out" \
+            -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
+            alpine:edge sh -ec '
+              apk add -q --no-cache apk-tools openssl
+              sh /scripts/honk-retag.sh
+            '
+          rm -f "$RUNNER_TEMP/key.pem"
+          ls -la out
+          echo "${{ steps.ver.outputs.ver }}" > out/VERSION
+
+      - name: Publish to gh-pages
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -eu
+          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+          cd pages
+          git sparse-checkout set --no-cone "/$DIR/"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q --filter=blob:none --depth 1 origin gh-pages
+            git checkout -q -B gh-pages FETCH_HEAD
+            have=$(cat "$DIR/VERSION" 2>/dev/null || true)
+            if [ "$have" = "${{ steps.ver.outputs.ver }}" ] && [ "$FORCE" != "true" ]; then
+              echo "feed already at $have, nothing to do"
+              exit 0
+            fi
+            rm -rf "$DIR"
+            mkdir -p "$DIR"
+            cp ../out/* "$DIR/"
+            git add -A "$DIR"
+            if git diff --cached --quiet; then
+              echo "feed unchanged"
+              exit 0
+            fi
+            git commit -q -m "feed: honk ${{ steps.ver.outputs.ver }} for $ARCH"
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
