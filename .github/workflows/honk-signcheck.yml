@@ -21,7 +21,7 @@ jobs:
           ls -la /tmp/fw/fw.bin
           echo "=== arch ==="
           tar -xOf /tmp/fw/fw.bin sysupgrade-xiaomi_be7000/root > /tmp/fw/root.sq
-          unsquashfs -quiet -no-progress -d /tmp/fw/root /tmp/fw/root.sq
+          unsquashfs -quiet -no-progress -d /tmp/fw/root /tmp/fw/root.sq etc/apk
           echo "--- /etc/apk/arch ---"
           cat /tmp/fw/root/etc/apk/arch
           echo "--- keys in firmware ---"
