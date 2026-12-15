@@ -7,8 +7,9 @@ name: honk feed
 # tag (honk-retag.sh keeps all files, deps, provides and maintainer scripts),
 # sign with our own key, and publish to feed/honk/aarch64_cortex-a73.
 #
-# NOTE: honk needs kernel BTF to actually start. Until a 7.3.8 BTF package is
-# provided, installing these packages alone will not make honk runnable.
+# NOTE: honk needs kernel BTF to actually start. btf-feed.yml publishes a
+# detached 7.3.8 BTF package into this same feed; preserve it whenever this
+# workflow rebuilds packages.adb.
 
 on:
   schedule:
@@ -69,6 +70,20 @@ jobs:
           umask 077
           printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
           umask 022
+
+      - name: Preserve detached BTF package
+        run: |
+          set -eu
+          mkdir -p out
+          base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/$DIR"
+          for f in vmlinux-btf-7.3.8-r1.apk BTF_VERSION; do
+            if curl -fsSL --max-time 120 "$base/$f" -o "out/$f"; then
+              echo "preserved $f"
+            else
+              echo "no existing $f on feed; skipping"
+              rm -f "out/$f"
+            fi
+          done
 
       - name: Retag, resign, index
         run: |

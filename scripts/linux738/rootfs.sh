@@ -36,6 +36,16 @@ mapfile -t km < kmods
 test "${#km[@]}" = "$(grep -c '^kmod-' installed.before)"
 test "${#km[@]}" -gt 50
 sed -i "s/$old/$abi/g" root/etc/{apk/world,be7000-release,apk/repositories.d/customfeeds.list}
+# Expose the fork's honk feed in the full-rebuild path too, matching the
+# maintenance path. The index is signed with the same key trusted by rootfs.
+mkdir -p root/etc/apk/repositories.d
+cat > root/etc/apk/repositories.d/honk.list <<'HONK'
+# honk transparent proxy + LuCI page, native aarch64_cortex-a73.
+# Signed with the same key this image already trusts.
+https://zh8416.github.io/be7000-openwrt/feed/honk/aarch64_cortex-a73/packages.adb
+HONK
+test -s root/etc/apk/repositories.d/honk.list
+grep -F 'feed/honk/aarch64_cortex-a73/packages.adb' root/etc/apk/repositories.d/honk.list
 ap add --no-scripts --upgrade "kernel=7.3.8~$abi-r1" "${km[@]}" luci-theme-arrakis
 ap list -I > installed.after
 python3 - <<'PY'

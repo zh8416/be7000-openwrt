@@ -3,9 +3,10 @@ name: btf feed
 # Build a detached Linux 7.3.8 kernel BTF for honk's CO-RE eBPF and publish it
 # into the SAME feed/honk/aarch64_cortex-a73 index the firmware already trusts.
 # We rebuild a shadow vmlinux from the exact kernel source + .config shipped in
-# the firmware's release tarball, flip on DEBUG_INFO_BTF, and pahole-encode a
-# detached BTF. The real kernel, its 633d kmod ABI and the module feed are
-# untouched. Result: one 'apk add vmlinux-btf' drops the BTF where honk looks.
+# the firmware's release tarball (now including CONFIG_NET_CLS_BPF=m), flip on
+# DEBUG_INFO_BTF, and pahole-encode a detached BTF. The real kernel and its
+# recomputed kmod ABI are untouched by this workflow. Result: one
+# 'apk add vmlinux-btf' drops the BTF where honk looks.
 #
 # Because the feed index is shared with honk-feed.yml, this workflow rebuilds
 # packages.adb from honk's two apks plus the BTF apk so nothing is lost.
@@ -20,8 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VER: v1.6.7
-  SRC_ASSET: beam-wrt-v1.6.7-linux7.3.8-source.tar.zst
+  VER: v1.6.8
+  SRC_ASSET: beam-wrt-v1.6.8-linux7.3.8-source.tar.zst
   DIR: feed/honk/aarch64_cortex-a73
 
 jobs:

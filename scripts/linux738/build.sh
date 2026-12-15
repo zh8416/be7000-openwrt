@@ -37,9 +37,13 @@ python3 "$here/test-ppe-vp-gso.py" "$K"
 sed -i 's/^#define NAT46_VERSION __DATE__ .*/#define NAT46_VERSION "2025.11.04"/' "$E"/nat46-*/nat46/modules/nat46-module.c
 sed -i '1i#include <net/dsfield.h>' "$E"/nat46-*/nat46/modules/nat46-core.c
 "$K/scripts/config" --file "$K/.config" -e HW_RANDOM_QCOM
+# honk's eBPF transparent proxy needs the cls_bpf classifier. Build it as a
+# module so the rebuilt feed can ship a real kmod-sched-bpf for the new ABI.
+"$K/scripts/config" --file "$K/.config" --module NET_CLS_BPF
 make -C "$K" olddefconfig
 grep -Fx CONFIG_HW_RANDOM_QCOM=y "$K/.config"
 grep -Fx CONFIG_BQL=y "$K/.config"
+grep -Fx CONFIG_NET_CLS_BPF=m "$K/.config"
 # Save the prepared sources before creating objects. Never include the
 # signing directory, APK keys or a runner workspace in a source release.
 cp -a "$here" src/replay/linux738

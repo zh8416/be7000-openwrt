@@ -115,6 +115,57 @@ def main():
                 args.extend(['--script', f'{slot}:{path}'])
             run(*args)
             meta.update(version=info['version'], depends=deps)
+
+    # The 1.6.1 template was built with CONFIG_NET_CLS_BPF disabled, so it has
+    # no kmod-sched-bpf entry. This build turns cls_bpf into a real module;
+    # publish a matching package for the recomputed ABI so honk's apk
+    # dependency resolves and its kernel check can find cls_bpf.ko.
+    extra_name = 'kmod-sched-bpf'
+    if extra_name in packages:
+        raise RuntimeError('kmod-sched-bpf unexpectedly exists in the template')
+    template_name = 'kmod-sched-core-' + source['packages']['kmod-sched-core']['version'] + '.apk'
+    base_info, base_scripts = package_metadata(Path('old') / template_name)
+    extra_version = re.sub(r'-r(\d+)$',
+                           lambda m: '-r' + str(int(m[1]) + 2),
+                           source['packages']['kmod-sched-core']['version'])
+    extra_deps = [f'kernel={version}', 'kmod-sched-core']
+    if 'cls_bpf.ko' not in modules:
+        raise RuntimeError('CONFIG_NET_CLS_BPF=m did not produce cls_bpf.ko')
+
+    dest = feed / f'{extra_name}-{extra_version}.apk'
+    with TemporaryDirectory() as temp:
+        base = Path(temp) / 'files'
+        lib = base / 'lib/modules/7.3.8'
+        lib.mkdir(parents=True)
+        src = modules['cls_bpf.ko']
+        if b'vermagic=7.3.8 ' not in src.read_bytes():
+            raise RuntimeError(src)
+        run(os.getenv('CROSS_COMPILE', '') + 'strip', '--strip-debug', src,
+            '-o', lib / 'cls_bpf.ko')
+        (lib / 'cls_bpf.ko').chmod(0o644)
+        count += 1
+        args = ['apk', 'mkpkg', '--sign-key', sign, '--files', base, '--output', dest]
+        for field in ('arch', 'origin', 'license', 'maintainer', 'url', 'tags'):
+            if base_info.get(field):
+                args.extend(['--info', field + ':' + base_info[field]])
+        args.extend([
+            '--info', 'name:' + extra_name,
+            '--info', 'version:' + extra_version,
+            '--info', 'origin:' + extra_name,
+            '--info', 'description:Linux kernel BPF packet classifier for honk transparent proxy',
+            '--info', 'depends:' + ' '.join(extra_deps),
+        ])
+        for slot, body in base_scripts.items():
+            path = Path(temp) / slot
+            path.write_text(body)
+            args.extend(['--script', f'{slot}:{path}'])
+        run(*args)
+    packages[extra_name] = {
+        'version': extra_version,
+        'depends': extra_deps,
+        'modules': ['cls_bpf.ko'],
+    }
+
     index = feed / 'packages.adb'
     run('apk', 'mkndx', '--keys-dir', keys, '--sign-key', sign, '-o', index, *sorted(feed.glob('*.apk')))
     run('apk', '--keys-dir', keys, 'verify', index, *feed.glob('*.apk'))
