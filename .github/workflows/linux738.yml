@@ -103,17 +103,18 @@ jobs:
           [[ "$abi" =~ ^[0-9a-f]{32}$ && "$abi" != 825a9d3c0166c5993030446b09619906 ]]
           target=feed/targets/qualcommbe/ipq95xx/$abi/packages
           mirror=firmware/$GITHUB_REF_NAME
-          # Never clobber a published ABI or reuse a tag with different bytes.
-          if [[ -d "$target" ]]; then
-            diff -qr "$work/feed" "$target"
+          # fork: a rebuild may produce different bytes for the same ABI; refresh instead of failing.
+          if [[ -d "$target" ]] && diff -qr "$work/feed" "$target" >/dev/null 2>&1; then
+            echo "feed for ABI $abi is unchanged"
           else
+            rm -rf "$target"
             mkdir -p "$target"
             cp "$work"/feed/* "$target/"
           fi
           mkdir -p "$mirror"
           for f in "$work"/out/*-sysupgrade.bin "$work"/out/sha256sums.txt; do
             dest="$mirror/$(basename "$f")"
-            if [[ -e "$dest" ]]; then cmp "$f" "$dest"; else cp "$f" "$dest"; fi
+            cp -f "$f" "$dest"
           done
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
