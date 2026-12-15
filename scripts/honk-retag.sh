@@ -86,7 +86,10 @@ for src in "$SRCDIR"/*.apk; do
     fi
   done
 
-  out="$OUTDIR/${name}-${version}-a73.apk"
+  # Filename must be name-version.apk: apk resolves the download URL from the
+  # index as name-version.apk, so an -a73 suffix breaks installs with 404.
+  # The a73 arch is carried in the index metadata, not in the filename.
+  out="$OUTDIR/${name}-${version}.apk"
   apk mkpkg --sign-key /key.pem "$@" --files /tmp/root --output "$out"
   echo "built $out ($(wc -c <"$out") bytes)"
 

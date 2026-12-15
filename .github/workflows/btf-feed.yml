@@ -94,12 +94,12 @@ jobs:
           set -eu
           base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/$DIR"
           for f in VERSION \
-            honk-2026.12.04.4-r1-a73.apk \
-            luci-app-honk-2026.12.04.3-r1-a73.apk \
-            coreutils-stat-9.9-r2-a73.apk \
-            sqlite3-cli-3.53.1-r1-a73.apk \
-            v2ray-geoip-202612050636-r1-a73.apk \
-            v2ray-geosite-20261210040053-r1-a73.apk; do
+            honk-2026.12.04.4-r1.apk \
+            luci-app-honk-2026.12.04.3-r1.apk \
+            coreutils-stat-9.9-r2.apk \
+            sqlite3-cli-3.53.1-r1.apk \
+            v2ray-geoip-202612050636-r1.apk \
+            v2ray-geosite-20261210040053-r1.apk; do
             curl -fsSL --max-time 180 "$base/$f" -o "$RUNNER_TEMP/out/$f"
           done
           echo "7.3.8" > "$RUNNER_TEMP/out/BTF_VERSION"

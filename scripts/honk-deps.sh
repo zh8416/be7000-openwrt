@@ -93,7 +93,9 @@ while IFS='	' read -r name url; do
   [ -n "$depends" ]  && set -- "$@" --info "depends:$depends"
   [ -n "$provides" ] && set -- "$@" --info "provides:$provides"
 
-  out="$OUTDIR/${name}-${version}-a73.apk"
+  # name-version.apk only: apk builds the download URL from the index as
+  # name-version.apk; an -a73 suffix makes apk get 404 on install.
+  out="$OUTDIR/${name}-${version}.apk"
   apk mkpkg --sign-key /key.pem "$@" --files "$TMP/root" --output "$out"
   apk verify --keys-dir /tmp/keys "$out" >/dev/null
   newarch=$(apk adbdump --format=yaml "$out" | sed -n 's/^  arch: //p' | head -1)
