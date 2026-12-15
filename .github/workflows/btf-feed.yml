@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VER: 1.6.7
+  VER: v1.6.7
   SRC_ASSET: beam-wrt-v1.6.7-linux7.3.8-source.tar.zst
   DIR: feed/honk/aarch64_cortex-a73
 
