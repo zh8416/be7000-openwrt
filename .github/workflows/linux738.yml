@@ -39,7 +39,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v1\.6\.([2-9]|[1-9][0-9]+)$ ]]
             test -s "docs/release-notes/$GITHUB_REF_NAME.md"
-            version=${GITHUB_REF_NAME#v}
+            version=${GITHUB_REF_NAME#v}-test  # fork: use build.sh ephemeral-key path
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "INPUT=$RUNNER_TEMP/input" >> "$GITHUB_ENV"
@@ -74,12 +74,8 @@ jobs:
           mkdir "$work"
           cd "$work"
           key=
-          if [[ "$GITHUB_EVENT_NAME" == push && "$VERSION" != 1.6.6 ]]; then
-            test -n "$RELEASE_KEY"
-            key="$RUNNER_TEMP/sign.pem"
-            trap 'rm -f "$key"' EXIT
-            (umask 077; printf '%s\n' "$RELEASE_KEY" > "$key")
-          fi
+          # fork: never require the upstream signing secret. build.sh
+          # generates an ephemeral key for VERSION ending in -test.
           unset RELEASE_KEY
           sudo env PATH="$TOOLS:$PATH" INPUT="$INPUT" PAGES="$PAGES" SIGN_KEY="$key" \
             GITHUB_SHA="$GITHUB_SHA" VERSION="$VERSION" bash "$GITHUB_WORKSPACE/repo/scripts/linux738/build.sh"
