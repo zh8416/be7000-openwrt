@@ -61,7 +61,7 @@ def download(path, expected):
         conn = LOCAL.conn = HTTPSConnection(HOST, timeout=35)
     try:
         # No query string. A cache-busted URL can succeed while apk still gets stale bytes.
-        conn.request("GET", "/be7000-openwrt/" + quote(path, safe="/+"),
+        conn.request("GET", "/" + REPO.split("/")[1] + "/" + quote(path, safe="/+"),
                      headers={"Accept-Encoding": "identity", "User-Agent": "Beam-WRT-feed-check"})
         with conn.getresponse() as response:
             if response.status != 200:
