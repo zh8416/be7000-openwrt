@@ -117,7 +117,8 @@ jobs:
           done
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add "$target" "$mirror"
+          git add "$target"
+          git add -f "$mirror"
           if ! git diff --cached --quiet; then
             git commit -m "firmware: $GITHUB_REF_NAME mirror and Linux 7.3.8 modules"
             git push origin HEAD:gh-pages
