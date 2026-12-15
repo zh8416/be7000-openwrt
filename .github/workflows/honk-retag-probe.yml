@@ -1,0 +1,41 @@
+name: honk retag probe
+
+# One-shot diagnostic: dump the apk v3 metadata of honk generic packages to
+# learn the exact arch field representation before writing the retag workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download honk generic packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p /tmp/pkgs
+          gh release download v2026.12.04.4 -R kenzok8/openwrt-honk \
+            -p '*aarch64_generic.apk' -D /tmp/pkgs
+          ls -la /tmp/pkgs
+
+      - name: Checkout probe script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/honk-retag-probe.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Dump metadata in alpine
+        run: |
+          docker run --rm \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "/tmp/pkgs:/in:ro" \
+            -v "/tmp/work:/work" \
+            alpine:edge sh -ec '
+              apk add -q --no-cache apk-tools
+              mkdir -p /work
+              sh /scripts/honk-retag-probe.sh
+            '
