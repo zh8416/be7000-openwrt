@@ -28,7 +28,7 @@ jobs:
       - name: Checkout probe script
         uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/honk-retag-probe2.sh
+          sparse-checkout: scripts/honk-retag-probe3.sh
           sparse-checkout-cone-mode: false
 
       - name: Prepare key
@@ -45,10 +45,9 @@ jobs:
           docker run --rm \
             -v "$PWD/scripts:/scripts:ro" \
             -v "/tmp/pkgs:/in:ro" \
-            -v "/tmp/firmware:/firmware:ro" \
             -v "/tmp/work:/work" \
             -v "/tmp/key.pem:/key.pem:ro" \
             alpine:edge sh -ec '
-              sh /scripts/honk-retag-probe2.sh
+              sh /scripts/honk-retag-probe3.sh
             '
           rm -f /tmp/key.pem
