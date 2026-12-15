@@ -28,6 +28,18 @@ unsquashfs -quiet -no-progress -d root original.sq
 grep -Fx "KERNEL=$abi" root/etc/be7000-release
 grep -Fx "VERSION=$BASE_VERSION" root/etc/be7000-release
 grep -F "ipq95xx/$abi/packages" root/etc/apk/repositories.d/customfeeds.list
+# fork: expose this repo's honk feed to flashed devices. The honk core is the
+# generic aarch64 musl binary retagged to aarch64_cortex-a73; both packages are
+# signed with the key already trusted by this 1.6.4-based rootfs (confirmed by
+# apk verify against root/etc/apk/keys). Keep it in its own .list file so the
+# upstream customfeeds.list check above stays untouched.
+cat > root/etc/apk/repositories.d/honk.list <<'HONK'
+# honk transparent proxy + LuCI page, native aarch64_cortex-a73.
+# Signed with the same key this image already trusts.
+https://zh8416.github.io/be7000-openwrt/feed/honk/aarch64_cortex-a73/packages.adb
+HONK
+test -s root/etc/apk/repositories.d/honk.list
+grep -F 'feed/honk/aarch64_cortex-a73/packages.adb' root/etc/apk/repositories.d/honk.list
 test ! -e root/etc/be7000-test
 test -x root/etc/rc.d/S99be7000-bootconfirm
 test -x root/usr/sbin/be7000-update
