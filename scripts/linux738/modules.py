@@ -71,6 +71,9 @@ def main():
         for file in tree.rglob('*.ko'):
             modules[file.name] = file
     packages = source['packages']
+    # The loop below mutates meta['version'] in place; keep the pristine
+    # template version for the extra kmod-sched-bpf package we add later.
+    template_sched_core_version = packages['kmod-sched-core']['version']
     if len(packages) != 186 or set(Path('old').glob('*.apk')) != {
             Path('old') / (name + '-' + meta['version'] + '.apk') for name, meta in packages.items()}:
         raise RuntimeError('The template packages differ from the release manifest')
@@ -123,11 +126,11 @@ def main():
     extra_name = 'kmod-sched-bpf'
     if extra_name in packages:
         raise RuntimeError('kmod-sched-bpf unexpectedly exists in the template')
-    template_name = 'kmod-sched-core-' + source['packages']['kmod-sched-core']['version'] + '.apk'
+    template_name = 'kmod-sched-core-' + template_sched_core_version + '.apk'
     base_info, base_scripts = package_metadata(Path('old') / template_name)
     extra_version = re.sub(r'-r(\d+)$',
                            lambda m: '-r' + str(int(m[1]) + 2),
-                           source['packages']['kmod-sched-core']['version'])
+                           template_sched_core_version)
     extra_deps = [f'kernel={version}', 'kmod-sched-core']
     if 'cls_bpf.ko' not in modules:
         raise RuntimeError('CONFIG_NET_CLS_BPF=m did not produce cls_bpf.ko')
