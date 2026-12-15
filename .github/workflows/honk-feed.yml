@@ -44,10 +44,12 @@ jobs:
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
           echo "honk upstream $TAG -> $ver"
 
-      - name: Checkout retag script
+      - name: Checkout retag scripts
         uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/honk-retag.sh
+          sparse-checkout: |
+            scripts/honk-retag.sh
+            scripts/honk-deps.sh
           sparse-checkout-cone-mode: false
 
       - name: Download generic packages
@@ -95,8 +97,19 @@ jobs:
             -v "$PWD/out:/out" \
             -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
             alpine:edge sh -ec '
-              apk add -q --no-cache apk-tools openssl
+              apk add -q --no-cache apk-tools openssl curl
+              # honk core + LuCI (retag generic -> a73)
               sh /scripts/honk-retag.sh
+              # four hard depends the fork a73 repos lack: retag + resign
+              sh /scripts/honk-deps.sh /out
+              # rebuild the shared index over EVERY apk so BTF and deps survive
+              cd /out
+              mkdir -p /tmp/keys
+              openssl ec -in /key.pem -pubout -out /tmp/keys/feed.pem 2>/dev/null
+              apk mkndx --allow-untrusted --sign-key /key.pem \
+                --output packages.adb *.apk
+              apk verify --keys-dir /tmp/keys packages.adb >/dev/null
+              echo "INDEX HAS $(ls *.apk | wc -l) PACKAGES"
             '
           rm -f "$RUNNER_TEMP/key.pem"
           ls -la out

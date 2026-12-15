@@ -95,7 +95,11 @@ jobs:
           base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/$DIR"
           for f in VERSION \
             honk-2026.12.04.4-r1-a73.apk \
-            luci-app-honk-2026.12.04.3-r1-a73.apk; do
+            luci-app-honk-2026.12.04.3-r1-a73.apk \
+            coreutils-stat-9.9-r2-a73.apk \
+            sqlite3-cli-3.53.1-r1-a73.apk \
+            v2ray-geoip-202612050636-r1-a73.apk \
+            v2ray-geosite-20261210040053-r1-a73.apk; do
             curl -fsSL --max-time 180 "$base/$f" -o "$RUNNER_TEMP/out/$f"
           done
           echo "7.3.8" > "$RUNNER_TEMP/out/BTF_VERSION"
@@ -123,10 +127,13 @@ jobs:
                 --info "origin:vmlinux-btf" \
                 --files /out/root --output /out/vmlinux-btf-7.3.8-r1.apk
               apk verify --keys-dir /tmp/keys /out/vmlinux-btf-7.3.8-r1.apk
+              # index over every apk in /out so honk, BTF and the four
+              # dependency packages all remain in the shared index
+              cd /out
               apk mkndx --allow-untrusted --sign-key /key.pem \
-                --output /out/packages.adb \
-                /out/vmlinux-btf-7.3.8-r1.apk /out/honk-*.apk /out/luci-app-honk-*.apk
-              echo "PKG AND INDEX OK"
+                --output packages.adb *.apk
+              apk verify --keys-dir /tmp/keys packages.adb >/dev/null
+              echo "PKG AND INDEX OK: $(ls *.apk | wc -l) packages"
             '
           rm -f "$RUNNER_TEMP/key.pem"
           ls -la "$RUNNER_TEMP/out"
