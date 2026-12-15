@@ -39,6 +39,8 @@ jobs:
               echo "=== BTF file layout ==="
               rm -rf /tmp/btfr && mkdir /tmp/btfr
               apk extract --allow-untrusted --destination /tmp/btfr /feed/vmlinux-btf-7.3.8-r1.apk
-              find /tmp/btfr -maxdepth 6 -printf "%y %p\n" | sed "s|/tmp/btfr||"
+              ls -laR /tmp/btfr
+              echo "=== BTF file check ==="
+              test -s /tmp/btfr/usr/lib/debug/boot/vmlinux && echo "vmlinux BTF at correct path: $(wc -c < /tmp/btfr/usr/lib/debug/boot/vmlinux) bytes"
               echo "=== E2E DONE ==="
             '
