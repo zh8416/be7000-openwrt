@@ -126,7 +126,8 @@ jobs:
         working-directory: pages
         run: |
           set -euo pipefail
-          base=https://timofey-maykov.github.io/be7000-openwrt
+          # fork: verify against this repo Pages instead of the upstream mirror
+          base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
           abi=$(cat "$RUNNER_TEMP/beam/abi")
           target=feed/targets/qualcommbe/ipq95xx/$abi/packages
           mirror=firmware/$GITHUB_REF_NAME
