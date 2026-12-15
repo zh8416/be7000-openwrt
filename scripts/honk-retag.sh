@@ -13,16 +13,15 @@ mkdir -p "$OUTDIR"
 mkdir -p /tmp/keys
 openssl ec -in /key.pem -pubout -out /tmp/keys/feed.pem 2>/dev/null
 
-# Extract a YAML block scalar (key: | followed by indented lines) into a file.
-# Usage: yaml_block <yaml> <key> <outfile>
+# Extract a YAML block scalar that lives under the top-level "scripts:" key.
+# Script keys are indented 2 spaces ("  pre-install: |") and their body is
+# indented 4 spaces. Usage: yaml_block <yaml> <script-key> <outfile>
 yaml_block() {
   awk -v key="$2" '
-    $0 == key ":" { inblock=1; sub(/^[^:]*: \|[[:space:]]*$/, ""); next }
+    $0 ~ "^  " key ": " { inblock=1; next }
     inblock {
-      # stop when a new top-level key (no leading space) or new script key appears
-      if ($0 !~ /^[[:space:]]/ && $0 ~ /^[A-Za-z_]/) { inblock=0; next }
-      if ($0 ~ /^  [a-z-]+:/) { inblock=0; next }
-      # strip 4 leading spaces of the block scalar
+      # a new 2-space key (another script) or a top-level key ends the block
+      if ($0 ~ /^  [A-Za-z][A-Za-z-]*:/ || $0 ~ /^[A-Za-z_]/) { inblock=0; next }
       line=$0; sub(/^    /, "", line)
       print line
     }
