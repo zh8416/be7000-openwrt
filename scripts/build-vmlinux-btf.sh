@@ -20,8 +20,11 @@ K="$SRC/src/linux-7.3.8"
 [ -f "$K/Makefile" ] && [ -f "$K/.config" ] && [ -x "$K/scripts/config" ] || {
     echo "missing kernel source/.config/scripts/config at $K" >&2; exit 1; }
 command -v pahole >/dev/null || { echo "pahole not found" >&2; exit 1; }
-pv=$(pahole --version 2>/dev/null | grep -oE '[0-9]+' | head -1)
-[ "${pv:-0}" -ge 122 ] || { echo "pahole >= 1.22 required, got ${pv:-?}" >&2; exit 1; }
+# pahole --version prints different formats across distros (e.g. "1" on Ubuntu
+# dwarves 1.25, "1.25" upstream). Check the actual capability we need instead.
+pahole --help 2>&1 | grep -q -- '--btf_encode_detached' || {
+    echo "pahole lacks --btf_encode_detached (need dwarves >= 1.22)" >&2; exit 1; }
+echo "pahole version string: $(pahole --version 2>&1 | head -1)"
 
 mkdir -p "$OUT"
 
