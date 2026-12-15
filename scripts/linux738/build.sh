@@ -78,6 +78,11 @@ if [ -z "${SIGN_KEY:-}" ]; then
     openssl ecparam -name prime256v1 -genkey -noout -out "$SIGN_KEY"
     openssl pkey -in "$SIGN_KEY" -pubout -out root/etc/apk/keys/verify.pem
 fi
+# fork: trust this build's own signing key inside the image so the
+# module feed we publish to gh-pages verifies on-device.
+if [ -n "${SIGN_KEY:-}" ]; then
+    openssl pkey -in "$SIGN_KEY" -pubout -out root/etc/apk/keys/fork-build.pem
+fi
 python3 "$here/modules.py"
 bash "$here/rootfs.sh"
 # Fail before publishing if the old ROM driver survived the APK upgrade.
