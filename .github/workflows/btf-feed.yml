@@ -36,7 +36,7 @@ jobs:
           set -eu
           sudo apt-get update
           sudo apt-get install -y dwarves build-essential bc bison flex libelf-dev \
-            libssl-dev libncurses-dev zstd rsync openssl apk-tools
+            libssl-dev libncurses-dev zstd rsync openssl curl
 
       - name: Checkout build script
         uses: actions/checkout@v4
@@ -72,9 +72,9 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/out"
           sh "$GITHUB_WORKSPACE/scripts/build-vmlinux-btf.sh" \
-            "$RUNNER_TEMP/extract" "$RUNNER_TEMP/out" "$RUNNER_TEMP/key.pem"
+            "$RUNNER_TEMP/extract" "$RUNNER_TEMP/out"
 
-      - name: Merge honk packages and rebuild shared index
+      - name: Download existing honk packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,12 +85,38 @@ jobs:
             luci-app-honk-2026.12.04.3-r1-a73.apk; do
             curl -fsSL --max-time 180 "$base/$f" -o "$RUNNER_TEMP/out/$f"
           done
-          cd "$RUNNER_TEMP/out"
-          # vmlinux-btf is published by this workflow; honk apks come from the feed.
-          apk mkndx --allow-untrusted --sign-key "$RUNNER_TEMP/key.pem" \
-            --output packages.adb vmlinux-btf-*.apk honk-*.apk luci-app-honk-*.apk
-          echo "7.3.8" > BTF_VERSION
-          ls -la
+          echo "7.3.8" > "$RUNNER_TEMP/out/BTF_VERSION"
+          ls -la "$RUNNER_TEMP/out"
+
+      - name: Package BTF and rebuild shared index (alpine)
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/out/pkgs"
+          docker run --rm \
+            -v "$RUNNER_TEMP/out:/out" \
+            -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
+            alpine:edge sh -ec '
+              apk add -q --no-cache apk-tools openssl
+              set -eu
+              cd /out
+              mkdir -p /tmp/keys
+              openssl ec -in /key.pem -pubout -out /tmp/keys/feed.pem 2>/dev/null
+              apk mkpkg --sign-key /key.pem \
+                --info "name:vmlinux-btf" \
+                --info "version:7.3.8-r1" \
+                --info "arch:aarch64_cortex-a73" \
+                --info "description:Detached kernel BTF for Beam WRT Linux 7.3.8 (CO-RE eBPF / honk)" \
+                --info "license:GPL-2.0-only" \
+                --info "origin:vmlinux-btf" \
+                --files /out/root --output /out/vmlinux-btf-7.3.8-r1.apk
+              apk verify --keys-dir /tmp/keys /out/vmlinux-btf-7.3.8-r1.apk
+              apk mkndx --allow-untrusted --sign-key /key.pem \
+                --output /out/packages.adb \
+                /out/vmlinux-btf-7.3.8-r1.apk /out/honk-*.apk /out/luci-app-honk-*.apk
+              echo "PKG AND INDEX OK"
+            '
+          rm -f "$RUNNER_TEMP/key.pem"
+          ls -la "$RUNNER_TEMP/out"
 
       - name: Publish to gh-pages feed
         env:

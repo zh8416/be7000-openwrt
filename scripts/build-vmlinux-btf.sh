@@ -63,29 +63,5 @@ root="$OUT/root"
 rm -rf "$root" && mkdir -p "$root/usr/lib/debug/boot"
 cp "$OUT/vmlinux.btf" "$root/usr/lib/debug/boot/vmlinux"
 ln -sf vmlinux "$root/usr/lib/debug/boot/vmlinux-$KERNEL_VERSION"
-mkdir -p /tmp/btfkeys
-apk="$OUT/vmlinux-btf-${KERNEL_VERSION}-r1.apk"
-set -- --info "name:vmlinux-btf" \
-       --info "version:${KERNEL_VERSION}-r1" \
-       --info "arch:aarch64_cortex-a73" \
-       --info "description:Detached kernel BTF for Beam WRT Linux ${KERNEL_VERSION} (CO-RE eBPF / honk)" \
-       --info "license:GPL-2.0-only" \
-       --info "origin:vmlinux-btf"
-if [ -n "$KEY" ]; then
-    openssl ec -in "$KEY" -pubout -out /tmp/btfkeys/feed.pem 2>/dev/null
-    set -- "$@" --sign-key "$KEY"
-fi
-apk mkpkg "$@" --files "$root" --output "$apk"
-echo "built $apk ($(wc -c < "$apk") bytes)"
-
-if [ -n "$KEY" ]; then
-    apk verify --keys-dir /tmp/btfkeys "$apk" >/dev/null && echo "VERIFY OK"
-fi
-cd "$OUT"
-if [ -n "$KEY" ]; then
-    apk mkndx --allow-untrusted --sign-key "$KEY" --output packages.adb vmlinux-btf-*.apk
-else
-    apk mkndx --allow-untrusted --output packages.adb vmlinux-btf-*.apk
-fi
-echo "=== BTF BUILD DONE ==="
-ls -la "$OUT"
+echo "BTF staged at $root/usr/lib/debug/boot/vmlinux"
+echo "=== BTF GEN DONE ==="
