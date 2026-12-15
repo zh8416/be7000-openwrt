@@ -5,8 +5,9 @@
 # without CONFIG_DEBUG_INFO_BTF, so it has no /sys/kernel/btf/vmlinux. honk's
 # CO-RE eBPF needs BTF; it accepts an external file at /usr/lib/debug/boot/
 # vmlinux. We rebuild a "shadow" vmlinux from the SAME source tree and .config
-# the firmware used, flip on BTF options, and pahole-encode a detached BTF.
-# No change to the real kernel config, no ABI (633d) change, no kmod rebuild.
+# the firmware used (v1.6.8 includes CONFIG_NET_CLS_BPF=m), flip on BTF
+# options, and pahole-encode a detached BTF. No change to the real kernel
+# config, no change to its recomputed kmod ABI, no kmod rebuild here.
 #
 # Runs natively on an ARM64 host with the fork's release source tarball.
 set -eu
