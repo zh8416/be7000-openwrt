@@ -20,8 +20,11 @@ import threading
 import time
 from urllib.parse import quote
 
-REPO = "timofey-maykov/be7000-openwrt"
-HOST = "timofey-maykov.github.io"
+import os
+
+# fork: follow the current repository instead of the upstream project
+REPO = os.environ.get("GITHUB_REPOSITORY", "timofey-maykov/be7000-openwrt")
+HOST = os.environ.get("GITHUB_PAGES_HOST", REPO.split("/")[0] + ".github.io")
 LOCAL = threading.local()
 
 
