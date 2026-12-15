@@ -3,4 +3,5 @@
 *.itb
 # vendor board data shipped in the image
 !overlay-files/lib/firmware/**/*.bin
+!firmware/*/*.bin
 .DS_Store
