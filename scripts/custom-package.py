@@ -231,6 +231,28 @@ def main():
     if not apks:
         raise RuntimeError("no APKs selected after filtering")
 
+    # A release often ships the same package for many architectures. Repack
+    # each package name exactly once, preferring the variant closest to a73.
+    # Non-aarch64 builds (arm/x86/...) are dropped.
+    arch_rank = {
+        "aarch64_cortex-a73": 0, "aarch64_generic": 1,
+        "aarch64_cortex-a53": 2, "aarch64_cortex-a72": 2, "aarch64_cortex-a76": 2,
+        "all": 3, "noarch": 3,
+    }
+    best = {}
+    for p in apks:
+        dump = adbdump(p)
+        n = yaml_scalar(dump, "name")
+        a = yaml_scalar(dump, "arch")
+        rank = arch_rank.get(a)
+        if rank is None:
+            print(f"  drop {p.name}: non-aarch64 arch '{a}'", file=sys.stderr)
+            continue
+        if n not in best or rank < best[n][0]:
+            best[n] = (rank, p)
+    apks = [p for _, p in sorted(best.values(), key=lambda x: (x[0], x[1].name))]
+    print(f"dedup: {len(apks)} packages to repack")
+
     built = []
     refused = []
     for p in apks:
