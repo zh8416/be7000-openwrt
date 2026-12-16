@@ -1,101 +1,73 @@
-# 自定义包工作流（手动加包 → 重签进 feed → 固化进固件）
+# 自定义包工作流（填源+包名 → feed + 含包固件）
 
 ## 目标
 
-在不改动 tag 驱动的主固件构建（`linux738.yml`）前提下，手动填第三方源里的包名，把包重签后发布到**自己的** gh-pages feed，再用 ImageBuilder 固化进 sysupgrade，保证 sysupgrade 后包不丢。全程用自己的 GitHub Actions / release / feed，不碰作者队列。
+不改动 tag 驱动的主固件构建（`linux738.yml` / `build.yml`），手动填第三方源地址和包名，一条龙完成：
+
+1. 拉包 → 判架构 → 重签 → 发布到**自己的** gh-pages feed；
+2. 生成 kit → 用 ImageBuilder 把包**固化进 squashfs** → 产出 sysupgrade artifact。
+
+全程用自己 fork 的 Actions / release / feed，不碰作者的按需编译队列。
+
+## 先理清三个概念（很重要）
+
+| 东西 | 性质 | 说明 |
+|---|---|---|
+| feed 里的 apk | 云仓库，持久 | 放 gh-pages，不删就在 |
+| 刷入路由器的固件 | 整体替换 ROM | sysupgrade 用新镜像整体覆盖，不是增量升级 |
+| 固化进固件的包 | 属于该固件的一部分 | **不参与在线升级**（在只读 squashfs 里），要换只能重出一个固件 |
+
+结论：定制包既然固化进固件，就**不存在"升级后丢失"的问题**——它本来就在新固件里；也不存在"在线升级"——变版本 = 重新生成一个含新版包的固件。所以这套工作流定位为**一次性、跑完即结束**，不承诺跨版本复用。
 
 ## 硬前提（决定能力边界）
 
 - 固件 = Linux **7.3.8** 内核，ABI `4414b3b2...`，架构 `aarch64_cortex-a73`。
-- 第三方发布的 `aarch64_generic` / `aarch64_cortex-a53|a72|a76` 用户态 musl 二进制与 A73 指令集兼容，可以只改 apk 的 arch 标签后重签（honk 就是这个原理）。
-- **任何含 `.ko` 的包（kmod）都不能靠改标签装**：vermagic 绑内核版本。脚本会直接拒绝这类包。
+- 第三方 `aarch64_generic` / a53 / a72 / a76 的用户态 musl 二进制与 A73 指令集兼容，只改 apk 的 arch 标签 + 重签即可（honk 就是这个原理）。
+- **任何含 `.ko` 的 kmod 都不能靠改标签装**：vermagic 绑死内核。`scripts/custom-package.py` 会直接拒绝。
+- 用户态包的依赖由 ImageBuilder 里的 apk solver 从自有 feed 自动解析；缺包会明确报错（fork 已改造为不回源作者商店）。
 
-由此分两层：
+## 主用工作流：`.github/workflows/custom-firmware.yml`
 
-| 层 | 覆盖 | 触发 | 成本 |
-|---|---|---|---|
-| 第一层 | 纯用户态二进制 / 脚本 / LuCI / noarch | 手动填包名 | 分钟级 |
-| 第二层 | 需要内核模块的包 | 改内核 config 重编 + ABI 重签 + 重出基线 | 小时级，ABI 会变 |
+一条龙，**推荐日常只用这个**。
 
-绝大多数 LuCI 插件、代理客户端主体、工具软件属于第一层。
+Run workflow 填三个参数：
 
-## 为什么"必须固化进固件"
+- `sources`：每行一个源
+  - `owner/repo`（取最新 release）或 `owner/repo@tag`（锁版本）—— 拉该 release 里所有 `.apk`
+  - `https://.../xxx.apk` —— apk 直链（URL 带版本号，天然锁版本）
+- `packages`：要固化进固件的包名，每行一个（apk 的 name，如 `gzip`）
+- `publish_feed`：默认 true（先发 feed 再出固件）
 
-- feed 只是云仓库；`apk add` 装的包在 overlay 里，sysupgrade 会丢。
-- 只有把包和 `/etc/apk/world` 写进固件 squashfs，才不会被升级覆盖。
-- `romsync` 会在内核变化时尝试从 feed 重装用户后装的包，但依赖网络、不可靠，不能作为保证。
+两个 job 自动串联：
 
-## 第一层：custom-package 工作流
+1. **feed job**：`custom-package.py` 按包名去重（多架构 release 只取最接近 a73 的一个）、retag、用自己的密钥重签、保留原有 feed 包、重建索引 → 发布到 `feed/extra/aarch64_cortex-a73/`。
+2. **firmware job**：按 `packages` 生成 kit JSON → `resolve.py` 解析依赖 → `build.sh` 把包装进 squashfs → 上传 `*-sysupgrade.bin` artifact（保留 3 天）。
 
-文件：`.github/workflows/custom-package.yml` + `scripts/custom-package.py`
+已验证（run `49741420165`）：官方 25.12 的 `htop`（generic）retag 成 a73 → 发 feed（4 个原有包全部保留）→ ImageBuilder 自动装 `htop 3.5.3-r1` → 出 `beam-rc06-1.6.9-custom-*.bin`，SHA 校验全过。
 
-### 用法
+## 辅助工作流：`.github/workflows/custom-package.yml`
 
-Actions → “custom package feed” → Run workflow，填写：
+只做第一半（拉包/重签/发 feed），**不**出固件。适合只想先把包放进 feed、之后再单独触发 ImageBuilder 的场景。参数同上，多一个 `publish=false` 可 dry-run（只构建验签不发布）。
 
-- `sources`：每行一个源，两种形式
-  - GitHub 仓库 release：`owner/repo`（取最新）或 `owner/repo@tag`（固定版本），会拉该 release 里所有 `.apk` 资产
-  - apk 直链：`https://.../xxx.apk`
-- `packages`（可选）：包名子串过滤，每行一个；留空=取源里所有可处理的 apk
-- `feed_dir`：发布目录。默认 `extra/aarch64_cortex-a73`，已在 v1.6.9 基线源列表里，ImageBuilder 可直接识别
-- `publish`：取消勾选=只构建+验签不发布（dry run），用于先验证
+## 关于版本变化
 
-### 行为
+同一个 `owner/repo` 源，不写 `@tag` 时每次取 latest release，上游版本变了就会拉到新版本；写 `@tag` 或 apk 直链则锁定版本。无论哪种，每次跑都是出一个**全新的一次性固件**，不会因为"升级"而保留旧包——这正是定制包应有的行为。
 
-1. 拉源里的 apk（GitHub API / 直链）。
-2. `apk adbdump` 读元数据；解包检查：
-   - 含 `.ko` → 拒绝并打印原因，不发布。
-   - `aarch64_generic`/a53/a72/a76 → 改 arch 为 `aarch64_cortex-a73`；已是 a73 → 幂等重签；noarch → 保留。
-3. 用仓库 secret `APK_SIGNING_KEY` 重签，保留全部文件、依赖、provides、维护脚本。
-4. `apk verify` 验签，`apk mkndx` 建索引，再验索引。
-5. 发布到 gh-pages `feed/<feed_dir>/`，带 5 次 push 重试。
+## kmod 怎么办（第二层，按需）
 
-### 已验证
+v1.6.9 内核 config 已编为模块：`CONFIG_TUN` / `INET_DIAG` / `DUMMY` / `NFT_TPROXY` / `NET_CLS_BPF`；未编：`NFT_SOCKET` / `NETFILTER_TPROXY`。
 
-- `aarch64_generic` → a73 retag + 重签 + 索引：通过（用官方 25.12 的 gzip 包 dry run）。
-- 原生 a73 包幂等重签：通过。
-- kmod 拒绝保护：通过（喂入 kmod-apk，明确报 `contains 1 kernel module(s) ...` 并中止）。
+若某包确实需要新 kmod：
 
-## 第二层：固化进固件（ImageBuilder）
+1. 在 `scripts/linux738/build.sh` 里用 `scripts/config` 打开对应 `CONFIG_*=m`（参照 `CONFIG_NET_CLS_BPF=m` 段）。
+2. `modules.py` 按新 config 重算 ABI，把 `.ko` 打成新 ABI 的 kmod apk 并签名。
+3. 重出基线固件（ABI 变化 → 全量 kmod 重签），之后 ImageBuilder 才能带依赖这些 kmod 的包。
 
-1. 第一层发布后，包名出现在 `feed/<feed_dir>/`（默认 `extra/aarch64_cortex-a73`）。
-2. 触发你 fork 的 `imagebuilder.yml`（已在 `93b8593d` 完成 fork 兼容化：自有 release + 自有 feed、缺包即失败不回源作者）。
-3. `kit` JSON 里列出要预置的包，例如：
-   ```json
-   {"schema":"beam-packages-v1","device":"rc06","version":"1.6.9",
-    "packages":["gzip"]}
-   ```
-4. `resolve.py` 的 `plan()` 只要发现包在固件源路径对应的 folder 且有 `packages.adb`，就算 `available`，直接装进 squashfs，不 POST 作者商店。
-5. 产物 sysupgrade 里包和 world 写死在 ROM，sysupgrade 不丢。
-
-注意：`resolve.py` 判定可用路径来自**基线固件的 `/etc/apk/repositories.d/`**。默认 `extra` 路径已在 v1.6.9 基线里，所以能直接识别。若改用其它 `feed_dir`，需要先把该路径加进基线固件的源列表并重出基线。
-
-## 第二层（kmod 专项，按需）
-
-当某包确实需要内核模块时：
-
-1. 在 `scripts/linux738/build.sh` 里用 `scripts/config` 打开对应 `CONFIG_*=m`（参照 `CONFIG_NET_CLS_BPF=m` 那段）。
-2. `modules.py` 会按新 config 重算 ABI，把 `.ko` 打成新 ABI 的 kmod apk 并签名。
-3. 重出基线固件（ABI 变化 → 全量 kmod 重签）。
-4. 之后 ImageBuilder 才能把依赖这些 kmod 的用户态包一起固化。
-
-这一步会改变 ABI，是全链路里最重的部分，只在确实需要时做。
-
-## 方案 2（备用，暂不实施）：在主 workflow 加预置参数
-
-如果后期 ImageBuilder 路径不好用，可改为在 `linux738.yml` 的 `workflow_dispatch` 里加可选输入 `extra_packages`，在 `rootfs.sh` 阶段把这一批包通过 `fetch-preload.py` 预先下载并 `ap add` 进 squashfs。
-
-思路要点：
-
-- `workflow_dispatch.inputs.extra_packages`（字符串，空格/逗号分隔的包名）。
-- 传给 `build.sh` → `rootfs.sh`；在 `fetch-preload.py` 的 `TARGETS` 后追加这些包（带版本约束可选），让 apk solver 算依赖闭包。
-- `rootfs.sh` 里现有的离线 preload 安装机制（`ap add --no-scripts --upgrade`）直接复用，manifest 增加对应断言。
-- tag push 路径不传该参数 → 行为完全不变（默认固件不含额外包）。
-- 风险：动主构建脚本，和上游合并时冲突面变大；ABI/依赖不满足时整包构建失败。故列为备用。
+这是全链路最重的部分，只在确实需要时做；普通 LuCI 插件、工具软件、代理客户端主体都走不到这一步。
 
 ## 边界与注意
 
-- 不碰 `build.yml`（长期约束）。
-- tag 发布主流程默认不含任何额外包。
+- 不碰 `build.yml`（长期约束）；tag 发布主流程默认不含任何额外包。
 - 不占用作者的按需编译队列。
-- retag 只对指令集兼容的 aarch64 用户态二进制成立；带 `.ko`、带 x86 二进制、带硬版本依赖冲突的包需要个别处理。
+- retag 只对指令集兼容的 aarch64 用户态二进制成立；带 `.ko`、x86/arm 二进制会被拒绝或跳过。
+- feed 发布用 contents API 拉取现存包（曾因 raw CDN 缓存延迟导致旧包被误删，已修）；若拉取到 0 个现存包会**拒绝重建索引**，防止清空 feed。
