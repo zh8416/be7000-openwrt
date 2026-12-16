@@ -19,6 +19,7 @@ test -d root/tmp && test ! -L root/tmp
 mkdir "$stage"
 cp -a feed "$stage/"
 mkdir "$stage/themes"
+mkdir "$stage/preload"
 # Minimax's AdGuardHome LuCI ships update_core.sh; the official LuCI package
 # in the base feed does not. Repackage its release APKs with our key so they
 # can be staged offline and pinned ahead of the official package.
@@ -31,23 +32,9 @@ cp "${PRINTER_APK:?}" "$stage/themes/printer-support-1.apk"
 apk --keys-dir "$PWD/root/etc/apk/keys" verify "$stage/themes/"*.apk
 apk mkndx --keys-dir "$PWD/root/etc/apk/keys" --sign-key "$SIGN_KEY" \
     -o "$stage/themes/packages.adb" "$stage/themes/"*.apk
-printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb > "$stage/repos"
-# Everything on this host is mirrored in our Pages repo. Build a temporary
-# repository list that also includes the kenzok8 feed (OpenClash) and the
-# honk feed, so the three preinstalled apps resolve all of their dependencies.
-{
-    sed 's|https://timofey-maykov.github.io|https://zh8416.github.io|g' \
-        root/etc/apk/repositories.d/customfeeds.list
-    printf '%s\n' \
-        https://zh8416.github.io/be7000-openwrt/feed/honk/aarch64_cortex-a73/packages.adb \
-        https://zh8416.github.io/be7000-openwrt/feed/main-d958caf/aarch64_cortex-a73/kenzok8/packages.adb
-    printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb
-} > "$stage/network-repos"
+printf '%s\n' /tmp/beam-stage/{feed,themes,minimax,preload}/packages.adb > "$stage/repos"
 ap() {
     chroot root /usr/bin/apk --no-network --repositories-file /tmp/beam-stage/repos "$@"
-}
-apn() {
-    chroot root /usr/bin/apk --repositories-file /tmp/beam-stage/network-repos "$@"
 }
 ap list -I > installed.before
 sed -n 's/^\(kmod-.*\)-7\.3\.8[.~-].*/\1/p' installed.before > kmods
@@ -74,9 +61,12 @@ test -s root/etc/apk/repositories.d/honk.list
 grep -F 'feed/honk/aarch64_cortex-a73/packages.adb' root/etc/apk/repositories.d/honk.list
 ap add --no-scripts --upgrade "kernel=7.3.8~$abi-r1" "${km[@]}" luci-theme-arrakis
 ap list -I > installed.after
-# Preinstall the three proxy/LuCI stacks with their full dependency closure.
+# The chroot apk cannot reach the network on the runner. Resolve the three
+# stacks' dependency closure on the host with apk's own solver, download the
+# APKs into the offline preload feed, then install them with --no-network.
+python3 "$repo/scripts/linux738/fetch-preload.py" "$stage/preload" root
 # Version pins keep the official AdGuardHome LuCI out of the image.
-apn add --no-scripts --upgrade \
+ap add --no-scripts --upgrade \
     honk=2026.12.04.4-r1 luci-app-honk=2026.12.04.3-r1 vmlinux-btf=7.3.8-r1 \
     luci-app-openclash=0.47.156 \
     luci-app-adguardhome=1.1.2-r1 luci-i18n-adguardhome-zh-cn=1.1.2-r1
