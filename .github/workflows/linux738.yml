@@ -33,18 +33,20 @@ jobs:
       - name: Check repository and version
         working-directory: repo
         run: |
-          # fork: owner policy check disabled
+          # fork: owner policy check disabled (fork build)
           # scripts/check-owner-only-policy.sh
-          version=1.6.7-rc2
+          version=1.6.8-rc1
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v1\.6\.([2-9]|[1-9][0-9]+)$ ]]
             test -s "docs/release-notes/$GITHUB_REF_NAME.md"
             version=${GITHUB_REF_NAME#v}
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "INPUT=$RUNNER_TEMP/input" >> "$GITHUB_ENV"
-          echo "TOOLS=$RUNNER_TEMP/tools" >> "$GITHUB_ENV"
-          echo "PAGES=$GITHUB_WORKSPACE/templates" >> "$GITHUB_ENV"
+          {
+            echo "VERSION=$version"
+            echo "INPUT=$RUNNER_TEMP/input"
+            echo "TOOLS=$RUNNER_TEMP/tools"
+            echo "PAGES=$GITHUB_WORKSPACE/templates"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           path: templates
@@ -155,6 +157,7 @@ jobs:
           [[ ${#ppe[@]} = 1 && ${#awg[@]} = 1 && ${#image[@]} = 1 && ${#alias[@]} = 1 ]]
           cmp "${image[0]}" "${alias[0]}"
           for attempt in {1..40}; do
+            echo "Checking public files, attempt $attempt of 40"
             if check_file "$target/packages.adb" && check_file "$mirror/sha256sums.txt"; then
               check_file "${ppe[0]}" && check_file "${awg[0]}" && check_file "${image[0]}" &&
                 check_file "${alias[0]}" && exit 0
@@ -179,7 +182,7 @@ jobs:
           cd "$RUNNER_TEMP/beam/out"
           {
             printf '\n### SHA-256\n\n```text\n'
-            sha256sum *.zip *.tar.zst
+            sha256sum -- *.zip *.tar.zst
             printf '```\n'
           } >> "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest -R "$GITHUB_REPOSITORY" \
