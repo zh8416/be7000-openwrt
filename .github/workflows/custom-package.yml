@@ -104,7 +104,9 @@ jobs:
             "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
           cd pages
           git sparse-checkout set --no-cone "/$FEED_DIR/"
-          git checkout gh-pages
+          git fetch -q --filter=blob:none --depth 1 origin gh-pages
+          git checkout -q -B gh-pages FETCH_HEAD
+          echo "--- checked out feed files ---"; ls -la "$FEED_DIR/" || true
           cp "$FEED_DIR"/*.apk ../existing/ 2>/dev/null || true
           n=$(ls ../existing/*.apk 2>/dev/null | wc -l)
           echo "fetched $n existing apks to preserve"

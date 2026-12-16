@@ -99,7 +99,9 @@ jobs:
             "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
           cd pages
           git sparse-checkout set --no-cone "/feed/extra/aarch64_cortex-a73/"
-          git checkout gh-pages
+          git fetch -q --filter=blob:none --depth 1 origin gh-pages
+          git checkout -q -B gh-pages FETCH_HEAD
+          echo "--- checked out feed files ---"; ls -la feed/extra/aarch64_cortex-a73/ || true
           cp feed/extra/aarch64_cortex-a73/*.apk ../existing/ 2>/dev/null || true
           n=$(ls ../existing/*.apk 2>/dev/null | wc -l)
           echo "preserving $n existing apks"
