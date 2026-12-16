@@ -38,8 +38,9 @@ from pathlib import Path
 
 TARGET_ARCH = "aarch64_cortex-a73"
 # These aarch64 musl userlands are instruction-set compatible with the A73.
-RETAG_ARCHES = {"aarch64_generic", "aarch64_cortex_a53", "aarch64_cortex_a72",
-                "aarch64_cortex_a76", "aarch64_cortex_a73"}
+# apk prints arch with hyphens (aarch64_cortex-a53); keep that exact spelling.
+RETAG_ARCHES = {"aarch64_generic", "aarch64_cortex-a53", "aarch64_cortex-a72",
+                "aarch64_cortex-a76"}
 NOARCH = {"all", "noarch"}
 
 
@@ -121,7 +122,10 @@ def repack_one(src, outdir, key, pubkey_dir):
             if val:
                 fields[f] = val
 
-        if arch in RETAG_ARCHES:
+        if arch == TARGET_ARCH:
+            fields["arch"] = TARGET_ARCH
+            print(f"  already {TARGET_ARCH}, re-sign only")
+        elif arch in RETAG_ARCHES:
             fields["arch"] = TARGET_ARCH
             print(f"  retag arch {arch} -> {TARGET_ARCH}")
         elif arch in NOARCH or not arch:
