@@ -67,7 +67,9 @@ tar -xOf "$sys" "$dir/root" | cmp - root.squashfs
 cp "$sys" "out/$device-squashfs-universal-sysupgrade.bin"
 sed "s|^image=/output/|image=$PWD/|" src/replay/ubinize.cfg > ubi.cfg
 ubinize -m 2048 -p 128KiB -s 2048 -o "$factory" ubi.cfg
-test "$(stat -c%s "$factory")" -lt $((32116*1024))
+# Single-slot qwrt111 has a 111 MiB rootfs and no factory double-buffer tax.
+# The old 31.4 MiB assertion was only for the stock dual-slot layout; do not
+# cap the factory image here any more.
 mkdir check-ubi
 python3 "$here/../ubi_extract.py" "$factory" check-ubi
 cmp -n "$(stat -c%s kernel.fit)" kernel.fit check-ubi/vol_0_kernel.bin

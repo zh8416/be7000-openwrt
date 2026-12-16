@@ -19,6 +19,11 @@ test -d root/tmp && test ! -L root/tmp
 mkdir "$stage"
 cp -a feed "$stage/"
 mkdir "$stage/themes"
+# Minimax's AdGuardHome LuCI ships update_core.sh; the official LuCI package
+# in the base feed does not. Repackage its release APKs with our key so they
+# can be staged offline and pinned ahead of the official package.
+mkdir "$stage/minimax"
+bash "$repo/scripts/linux738/minimax-adg.sh" "$stage/minimax"
 pkg=$repo/extra-packages/luci-theme-arrakis
 name=luci-theme-arrakis-$(sed -n 's/^version=//p' "$pkg/PKG").apk
 cp "$ARRAKIS_APK" "$stage/themes/$name"
@@ -26,9 +31,23 @@ cp "${PRINTER_APK:?}" "$stage/themes/printer-support-1.apk"
 apk --keys-dir "$PWD/root/etc/apk/keys" verify "$stage/themes/"*.apk
 apk mkndx --keys-dir "$PWD/root/etc/apk/keys" --sign-key "$SIGN_KEY" \
     -o "$stage/themes/packages.adb" "$stage/themes/"*.apk
-printf '%s\n' /tmp/beam-stage/{feed,themes}/packages.adb > "$stage/repos"
+printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb > "$stage/repos"
+# Everything on this host is mirrored in our Pages repo. Build a temporary
+# repository list that also includes the kenzok8 feed (OpenClash) and the
+# honk feed, so the three preinstalled apps resolve all of their dependencies.
+{
+    sed 's|https://timofey-maykov.github.io|https://zh8416.github.io|g' \
+        root/etc/apk/repositories.d/customfeeds.list
+    cat root/etc/apk/repositories.d/honk.list
+    printf '%s\n' \
+        https://zh8416.github.io/be7000-openwrt/feed/main-d958caf/aarch64_cortex-a73/kenzok8/packages.adb
+    printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb
+} > "$stage/network-repos"
 ap() {
     chroot root /usr/bin/apk --no-network --repositories-file /tmp/beam-stage/repos "$@"
+}
+apn() {
+    chroot root /usr/bin/apk --repositories-file /tmp/beam-stage/network-repos "$@"
 }
 ap list -I > installed.before
 sed -n 's/^\(kmod-.*\)-7\.3\.8[.~-].*/\1/p' installed.before > kmods
@@ -55,6 +74,13 @@ test -s root/etc/apk/repositories.d/honk.list
 grep -F 'feed/honk/aarch64_cortex-a73/packages.adb' root/etc/apk/repositories.d/honk.list
 ap add --no-scripts --upgrade "kernel=7.3.8~$abi-r1" "${km[@]}" luci-theme-arrakis
 ap list -I > installed.after
+# Preinstall the three proxy/LuCI stacks with their full dependency closure.
+# Version pins keep the official AdGuardHome LuCI out of the image.
+apn add --no-scripts --upgrade \
+    honk=2026.12.04.4-r1 luci-app-honk=2026.12.04.3-r1 vmlinux-btf=7.3.8-r1 \
+    luci-app-openclash=0.47.156 \
+    luci-app-adguardhome=1.1.2-r1 luci-i18n-adguardhome-zh-cn=1.1.2-r1
+ap list -I > installed.final
 python3 - <<'PY'
 import json
 from pathlib import Path
@@ -109,4 +135,12 @@ test -x root/usr/sbin/be7000-update
 for option in enabled full_log; do
     test "$(chroot root /sbin/uci get be7000_crash.report.$option)" = 0
 done
-awk '{print $1}' installed.after > firmware.manifest
+# The Minimax LuCI package must win over the official feed package.
+grep -Fx 'luci-app-adguardhome-1.1.2-r1' installed.final
+grep -Fx 'luci-i18n-adguardhome-zh-cn-1.1.2-r1' installed.final
+! grep -Eq '^luci-app-adguardhome-26\.' installed.final
+test -f root/usr/share/AdGuardHome/update_core.sh
+grep -Fx 'luci-app-openclash-0.47.156' installed.final
+grep -Fx 'honk-2026.12.04.4-r1' installed.final
+grep -Fx 'vmlinux-btf-7.3.8-r1' installed.final
+awk '{print $1}' installed.final > firmware.manifest
