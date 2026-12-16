@@ -12,9 +12,9 @@ from pathlib import Path
 
 from builder import DIR, PREFIX, digest, request, require
 
-REPO = "timofey-maykov/be7000-openwrt"
+REPO = os.environ.get("GITHUB_REPOSITORY", "zh8416/be7000-openwrt")
 ASSET = "openwrt-qualcommbe-ipq95xx-xiaomi_be7000-squashfs-universal-sysupgrade.bin"
-STORE = "https://api.beamwrt.cc/v2/"
+STORE = "https://api.beamwrt.cc/v2/"  # fork: never called; see guard below
 ARCH = "aarch64_cortex-a73"
 CAT = Path(__file__).resolve().parents[1] / "package-request/catalogue.json"
 
@@ -211,7 +211,8 @@ def main():
         api("git/trees/gh-pages?recursive=1"),
         {r[0] for r in json.loads(CAT.read_text()) if r[5]},
     )
-    wait(needed)
+    if needed:
+        require(False, "packages missing from own feed (refusing upstream store): " + ", ".join(sorted(needed)))
     Path("release.json").write_text(json.dumps(p))
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("paths<<END", file=out)

@@ -27,8 +27,8 @@ BASE = Path("base.bin")
 ROOT = Path("root")
 OUT = Path("out")
 HERE = Path(__file__).resolve().parent
-PREFIX = "https://timofey-maykov.github.io/be7000-openwrt/feed/"
-LIMIT = 32116 * 1024
+PREFIX = "https://zh8416.github.io/be7000-openwrt/feed/"
+LIMIT = 111 * 1024 * 1024
 
 
 def require(ok, reason):
