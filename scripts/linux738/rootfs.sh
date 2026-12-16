@@ -38,8 +38,8 @@ printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb > "$stage/repos
 {
     sed 's|https://timofey-maykov.github.io|https://zh8416.github.io|g' \
         root/etc/apk/repositories.d/customfeeds.list
-    cat root/etc/apk/repositories.d/honk.list
     printf '%s\n' \
+        https://zh8416.github.io/be7000-openwrt/feed/honk/aarch64_cortex-a73/packages.adb \
         https://zh8416.github.io/be7000-openwrt/feed/main-d958caf/aarch64_cortex-a73/kenzok8/packages.adb
     printf '%s\n' /tmp/beam-stage/{feed,themes,minimax}/packages.adb
 } > "$stage/network-repos"
