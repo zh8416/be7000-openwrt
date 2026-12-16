@@ -1,0 +1,145 @@
+name: custom package feed
+
+# Manually publish third-party APKs into our own a73 feed, retagged and
+# re-signed with our key so the BE7000 (Linux 7.3.8, ABI 4414b3b2...,
+# aarch64_cortex-a73) can install them. Pure userland / noarch packages from
+# a GitHub release or a direct APK URL are supported; anything carrying a
+# kernel module is refused (vermagic cannot be fixed by a tag rewrite).
+#
+# This workflow never touches the tag-driven firmware release (linux738.yml)
+# and never calls the upstream Beam Store. Add the resulting package names to
+# an ImageBuilder kit to bake them into a sysupgrade so they survive
+# sysupgrade.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: 'Sources, one per line: "owner/repo" or "https://.../pkg.apk". For repos, use "owner/repo@tag" to pin a release.'
+        required: true
+        type: string
+      packages:
+        description: 'Optional: package-name substrings to keep, one per line. Empty = keep all eligible APKs.'
+        required: false
+        type: string
+      feed_dir:
+        description: 'Destination under gh-pages feed/, e.g. custom/aarch64_cortex-a73'
+        required: false
+        default: 'custom/aarch64_cortex-a73'
+        type: string
+      publish:
+        description: 'Publish to gh-pages. Uncheck for a dry run (build+verify only).'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: custom-package-feed
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/custom-package.py
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare signing key and tools
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$APK_SIGNING_KEY" ] || { echo "APK_SIGNING_KEY not set" >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          umask 022
+
+      - name: Build args from inputs
+        id: args
+        env:
+          SOURCES: ${{ inputs.sources }}
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -eu
+          : > "$RUNNER_TEMP/args.txt"
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$line" ] && continue
+            case "$line" in
+              https://*.apk)
+                printf -- '--url\t%s\n' "$line" >> "$RUNNER_TEMP/args.txt" ;;
+              */*)
+                repo=${line%%@*}; tag=${line#*@}
+                printf -- '--repo\t%s\n' "$repo" >> "$RUNNER_TEMP/args.txt"
+                [ "$tag" != "$line" ] && printf -- '--tag\t%s\n' "$tag" >> "$RUNNER_TEMP/args.txt" ;;
+              *) echo "Unrecognised source: $line" >&2; exit 1 ;;
+            esac
+          done <<EOF
+          $SOURCES
+          EOF
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$line" ] && continue
+            printf -- '--package\t%s\n' "$line" >> "$RUNNER_TEMP/args.txt"
+          done <<EOF
+          $PACKAGES
+          EOF
+          echo "--- args ---"; cat "$RUNNER_TEMP/args.txt"
+
+      - name: Repack, sign and index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p out
+          # Turn the tab-separated arg file into a real argv array.
+          mapfile -t ARGS < <(tr '\t' '\n' < "$RUNNER_TEMP/args.txt")
+          docker run --rm \
+            -e GH_TOKEN \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/out:/out" \
+            -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
+            alpine:edge sh -ec '
+              apk add -q --no-cache python3 py3-requests apk-tools openssl curl
+              python3 /scripts/custom-package.py \
+                --out /out --key /key.pem "$@"
+            ' sh "${ARGS[@]}"
+          rm -f "$RUNNER_TEMP/key.pem"
+          ls -la out
+          test -s out/packages.adb
+
+      - name: Publish to gh-pages
+        if: inputs.publish
+        env:
+          FEED_DIR: ${{ inputs.feed_dir }}
+        run: |
+          set -eu
+          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+          cd pages
+          git sparse-checkout set --no-cone "/$FEED_DIR/"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q --filter=blob:none --depth 1 origin gh-pages
+            git checkout -q -B gh-pages FETCH_HEAD
+            rm -rf "$FEED_DIR"
+            mkdir -p "$FEED_DIR"
+            cp ../out/* "$FEED_DIR/"
+            git add -A "$FEED_DIR"
+            if git diff --cached --quiet; then
+              echo "feed unchanged"; exit 0
+            fi
+            git commit -q -m "feed: custom packages via manual request"
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 10))
+          done
+          exit 1

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Generic BE7000 a73 repack tool: fetch third-party APKs, retag to
+aarch64_cortex-a73, re-sign with our key and build a publishable feed.
+
+Design constraints (do not remove):
+  * Target firmware kernel is Linux 7.3.8, ABI 4414b3b2..., aarch64_cortex-a73.
+  * aarch64_generic / aarch64_cortex-a53|a72|a76 musl userland binaries run
+    natively on the A73, so only the APK arch tag needs rewriting (same trick
+    honk-retag.sh uses). noarch/all packages are kept as-is.
+  * Anything containing a kernel module (*.ko) is REFUSED: its vermagic is
+    tied to a different kernel and cannot be fixed by a tag rewrite. Those
+    packages must go through the kernel-tree rebuild path instead.
+  * Every APK is re-signed with our own key so the firmware trusts the feed.
+
+Usage:
+  custom-package.py --out DIR --key KEY.pem \
+      --repo OWNER/NAME [--tag TAG] [--pattern GLOB] \
+      [--url URL] [--package NAME ...]
+
+  Sources may be combined: --repo pulls release assets from GitHub (one or
+  more --repo allowed), --url takes a direct APK URL (repeatable, supports a
+  directory listing that ends in .apk). --package filters by package name if
+  given (substring match), otherwise all eligible APKs from the sources are
+  repacked.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+TARGET_ARCH = "aarch64_cortex-a73"
+# These aarch64 musl userlands are instruction-set compatible with the A73.
+RETAG_ARCHES = {"aarch64_generic", "aarch64_cortex_a53", "aarch64_cortex_a72",
+                "aarch64_cortex_a76", "aarch64_cortex_a73"}
+NOARCH = {"all", "noarch"}
+
+
+def run(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs)
+
+
+def download(url, dest, token=None):
+    headers = {"User-Agent": "be7000-custom-package"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=240) as resp, open(dest, "wb") as f:
+                shutil.copyfileobj(resp, f)
+            return
+        except Exception as exc:
+            if attempt == 3:
+                raise
+            print(f"  retry {url}: {exc}", file=sys.stderr)
+
+
+def adbdump(path, fmt="yaml"):
+    return run("apk", "adbdump", f"--format={fmt}", str(path))
+
+
+def yaml_scalar(text, key):
+    m = re.search(rf"^  {re.escape(key)}: ?(.*)$", text, re.M)
+    return m.group(1).strip() if m and not m.group(1).startswith(("|", ">")) else ""
+
+
+def yaml_list(text, key):
+    block = re.search(rf"^  {re.escape(key)}:(.*?)(?=^  [A-Za-z]|\Z)", text, re.M | re.S)
+    if not block:
+        return ""
+    items = re.findall(r"^    - (.+)$", block.group(1), re.M)
+    return " ".join(items)
+
+
+def yaml_script(text, key):
+    m = re.search(rf"^  {re.escape(key)}: \|[^\n]*\n((?:    .*\n?)*)", text, re.M)
+    if not m:
+        return ""
+    return "\n".join(line[4:] for line in m.group(1).splitlines())
+
+
+SCRIPT_SLOTS = ("pre-install", "post-install", "pre-upgrade", "post-upgrade",
+                "pre-deinstall", "post-deinstall", "trigger")
+
+
+def repack_one(src, outdir, key, pubkey_dir):
+    """Rebuild one APK with a73 arch tag, our signature, all files/hooks kept."""
+    dump = adbdump(src)
+    name = yaml_scalar(dump, "name")
+    version = yaml_scalar(dump, "version")
+    arch = yaml_scalar(dump, "arch")
+    if not name or not version:
+        raise RuntimeError(f"cannot read name/version from {src}")
+
+    with tempfile.TemporaryDirectory() as td:
+        files = Path(td) / "files"
+        files.mkdir()
+        run("apk", "extract", "--allow-untrusted", "--destination", str(files), str(src))
+
+        kmods = [p for p in files.rglob("*.ko")]
+        if kmods:
+            raise RuntimeError(
+                f"REFUSED {name}-{version}: contains {len(kmods)} kernel module(s) "
+                f"({', '.join(p.name for p in kmods[:3])}); kmod vermagic is tied to "
+                f"a different kernel and must be rebuilt from the 7.3.8 kernel tree, "
+                f"not retagged"
+            )
+
+        fields = {}
+        for f in ("name", "version", "description", "license", "origin",
+                  "maintainer", "url", "depends", "provides", "tags", "replaces"):
+            val = yaml_list(dump, f) if f in ("depends", "provides", "tags", "replaces") else yaml_scalar(dump, f)
+            if val:
+                fields[f] = val
+
+        if arch in RETAG_ARCHES:
+            fields["arch"] = TARGET_ARCH
+            print(f"  retag arch {arch} -> {TARGET_ARCH}")
+        elif arch in NOARCH or not arch:
+            fields["arch"] = arch or "all"
+            print(f"  keep arch {fields['arch']}")
+        else:
+            raise RuntimeError(f"REFUSED {name}-{version}: unsupported arch '{arch}'")
+
+        # Re-sign with our key.
+        openssl_pub = str(Path(pubkey_dir) / "feed.pem")
+        if not Path(openssl_pub).exists():
+            run("openssl", "ec", "-in", str(key), "-pubout", "-out", openssl_pub)
+
+        dest = outdir / f"{name}-{version}.apk"
+        args = ["apk", "mkpkg", "--sign-key", str(key), "--files", str(files),
+                "--output", str(dest)]
+        for k, v in fields.items():
+            args.extend(["--info", f"{k}:{v}"])
+        for slot in SCRIPT_SLOTS:
+            body = yaml_script(dump, slot)
+            if body:
+                sp = Path(td) / (slot.replace("-", "_") + ".sh")
+                sp.write_text(body + "\n")
+                args.extend(["--script", f"{slot}:{sp}"])
+        run(*args)
+        print(f"  wrote {dest.name}")
+        return dest
+
+
+def collect_sources(args):
+    """Return a list of local APK paths (downloaded into a temp dir)."""
+    work = Path(tempfile.mkdtemp(prefix="custom-src-"))
+    apks = []
+    token = os.environ.get("GH_TOKEN")
+
+    for repo in args.repo:
+        print(f"repo source: {repo}")
+        api = f"https://api.github.com/repos/{repo}/releases"
+        api += f"/tags/{urllib.parse.quote(args.tag)}" if args.tag else "/latest"
+        req = urllib.request.Request(api, headers={
+            "User-Agent": "be7000-custom-package",
+            "Accept": "application/vnd.github+json",
+            **({"Authorization": f"Bearer {token}"} if token else {}),
+        })
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            rel = json.loads(resp.read())
+        tag = rel.get("tag_name")
+        print(f"  release {tag}")
+        assets = [a["browser_download_url"] for a in rel.get("assets", [])
+                  if a["name"].endswith(".apk")]
+        if args.pattern:
+            pat = re.compile(args.pattern)
+            assets = [u for u in assets if pat.search(urllib.parse.unquote(u))]
+        if not assets:
+            raise RuntimeError(f"no .apk assets in {repo} {tag} (pattern={args.pattern})")
+        for u in assets:
+            dst = work / urllib.parse.unquote(u.rsplit("/", 1)[-1])
+            print(f"  download {dst.name}")
+            download(u, dst, token=token)
+            apks.append(dst)
+
+    for url in args.url:
+        name = urllib.parse.unquote(url.rsplit("/", 1)[-1]).split("?")[0]
+        if not name.endswith(".apk"):
+            raise RuntimeError(f"--url must point to an .apk: {url}")
+        dst = work / name
+        print(f"url source: {name}")
+        download(url, dst)
+        apks.append(dst)
+
+    return work, apks
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--key", required=True, type=Path)
+    ap.add_argument("--repo", action="append", default=[], help="owner/name (repeatable)")
+    ap.add_argument("--tag", help="release tag for --repo (default: latest)")
+    ap.add_argument("--pattern", help="regex filter on asset filenames")
+    ap.add_argument("--url", action="append", default=[], help="direct APK URL (repeatable)")
+    ap.add_argument("--package", action="append", default=[], help="name substring filter (repeatable)")
+    args = ap.parse_args()
+
+    if not args.repo and not args.url:
+        ap.error("need --repo and/or --url")
+    if not args.key.exists():
+        ap.error(f"key not found: {args.key}")
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    pubdir = args.out / "keys"
+    pubdir.mkdir(exist_ok=True)
+
+    srcdir, apks = collect_sources(args)
+    if args.package:
+        def wanted(p):
+            dump = adbdump(p)
+            n = yaml_scalar(dump, "name")
+            return any(w.lower() in n.lower() for w in args.package)
+        apks = [p for p in apks if wanted(p)]
+
+    if not apks:
+        raise RuntimeError("no APKs selected after filtering")
+
+    built = []
+    refused = []
+    for p in apks:
+        print(f"repack {p.name}")
+        try:
+            built.append(repack_one(p, args.out, args.key, pubdir))
+        except RuntimeError as exc:
+            print(f"  SKIP: {exc}", file=sys.stderr)
+            refused.append(str(exc))
+
+    if not built:
+        raise RuntimeError("no packages were repacked (all refused or filtered out)")
+    if refused:
+        (args.out / "REFUSED.txt").write_text("\n".join(refused) + "\n")
+
+    # Verify our own signatures, then build the signed index.
+    for apk in built:
+        run("apk", "verify", "--keys-dir", str(pubdir), str(apk))
+    run("apk", "mkndx", "--allow-untrusted", "--sign-key", str(args.key),
+        "-o", str(args.out / "packages.adb"), *[str(p) for p in built])
+    run("apk", "verify", "--keys-dir", str(pubdir), str(args.out / "packages.adb"))
+    print(f"OK: {len(built)} packages repacked, indexed and verified in {args.out}")
+
+
+if __name__ == "__main__":
+    main()
