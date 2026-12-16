@@ -94,6 +94,19 @@ jobs:
           EOF
           echo "--- args ---"; cat "$RUNNER_TEMP/args.txt"
 
+      - name: Fetch existing feed contents (to preserve on re-index)
+        env:
+          FEED_DIR: ${{ inputs.feed_dir }}
+        run: |
+          set -eu
+          mkdir -p existing pages
+          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+          cd pages
+          git sparse-checkout set --no-cone "/$FEED_DIR/"
+          cp "$FEED_DIR"/*.apk ../existing/ 2>/dev/null || true
+          echo "fetched $(ls ../existing/*.apk 2>/dev/null | wc -l) existing apks to preserve"
+
       - name: Repack, sign and index
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,11 +119,12 @@ jobs:
             -e GH_TOKEN \
             -v "$PWD/scripts:/scripts:ro" \
             -v "$PWD/out:/out" \
+            -v "$PWD/existing:/existing:ro" \
             -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
             alpine:edge sh -ec '
               apk add -q --no-cache python3 py3-requests apk-tools openssl curl
               python3 /scripts/custom-package.py \
-                --out /out --key /key.pem "$@"
+                --out /out --key /key.pem --merge-dir /existing "$@"
             ' sh "${ARGS[@]}"
           rm -f "$RUNNER_TEMP/key.pem"
           ls -la out
@@ -122,18 +136,16 @@ jobs:
           FEED_DIR: ${{ inputs.feed_dir }}
         run: |
           set -eu
-          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
           cd pages
-          git sparse-checkout set --no-cone "/$FEED_DIR/"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           for i in 1 2 3 4 5; do
             git fetch -q --filter=blob:none --depth 1 origin gh-pages
             git checkout -q -B gh-pages FETCH_HEAD
-            rm -rf "$FEED_DIR"
             mkdir -p "$FEED_DIR"
-            cp ../out/* "$FEED_DIR/"
+            # out/ is the complete merged set (existing + new apks + rebuilt index).
+            find "$FEED_DIR" -maxdepth 1 -name '*.apk' -delete
+            cp ../out/*.apk ../out/packages.adb "$FEED_DIR/"
             git add -A "$FEED_DIR"
             if git diff --cached --quiet; then
               echo "feed unchanged"; exit 0

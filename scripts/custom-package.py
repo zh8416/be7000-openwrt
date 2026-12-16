@@ -208,6 +208,7 @@ def main():
     ap.add_argument("--pattern", help="regex filter on asset filenames")
     ap.add_argument("--url", action="append", default=[], help="direct APK URL (repeatable)")
     ap.add_argument("--package", action="append", default=[], help="name substring filter (repeatable)")
+    ap.add_argument("--merge-dir", help="existing feed dir: keep its APKs and re-index them together with new packages")
     args = ap.parse_args()
 
     if not args.repo and not args.url:
@@ -248,10 +249,30 @@ def main():
     # Verify our own signatures, then build the signed index.
     for apk in built:
         run("apk", "verify", "--keys-dir", str(pubdir), str(apk))
+
+    index_apks = list(built)
+    carried = 0
+    if args.merge_dir:
+        merge = Path(args.merge_dir)
+        existing = sorted(merge.glob("*.apk"))
+        # Let newly built packages win over same-named old ones. Copy carried
+        # APKs into out so out/ is the complete set the publisher writes back.
+        new_names = {p.name for p in built}
+        for p in existing:
+            if p.name in new_names:
+                continue
+            dest = args.out / p.name
+            if not dest.exists():
+                shutil.copyfile(p, dest)
+            index_apks.append(dest)
+            carried += 1
+        print(f"  carried over {carried} existing APKs from {merge}")
+
     run("apk", "mkndx", "--allow-untrusted", "--sign-key", str(args.key),
-        "-o", str(args.out / "packages.adb"), *[str(p) for p in built])
+        "-o", str(args.out / "packages.adb"), *[str(p) for p in index_apks])
     run("apk", "verify", "--keys-dir", str(pubdir), str(args.out / "packages.adb"))
-    print(f"OK: {len(built)} packages repacked, indexed and verified in {args.out}")
+    print(f"OK: {len(built)} repacked + {carried} carried = "
+          f"{len(index_apks)} packages indexed and verified in {args.out}")
 
 
 if __name__ == "__main__":
