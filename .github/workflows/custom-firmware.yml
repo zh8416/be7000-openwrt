@@ -99,8 +99,11 @@ jobs:
             "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
           cd pages
           git sparse-checkout set --no-cone "/feed/extra/aarch64_cortex-a73/"
+          git checkout gh-pages
           cp feed/extra/aarch64_cortex-a73/*.apk ../existing/ 2>/dev/null || true
-          echo "preserving $(ls ../existing/*.apk 2>/dev/null | wc -l) existing apks"
+          n=$(ls ../existing/*.apk 2>/dev/null | wc -l)
+          echo "preserving $n existing apks"
+          [ "$n" -gt 0 ] || { echo "REFUSING to re-index: could not fetch existing feed (would wipe it)" >&2; exit 1; }
 
       - name: Repack, sign and index
         env:
