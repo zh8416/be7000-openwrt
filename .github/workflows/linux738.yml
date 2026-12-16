@@ -54,7 +54,6 @@ jobs:
           sparse-checkout: |
             /feed/targets/qualcommbe/ipq95xx/633d07812d0a02b6c9911f82074f5e29/packages/
             /feed/extra/aarch64_cortex-a73/packages.adb
-            /feed/extra/aarch64_cortex-a73/luci-theme-arrakis-*.apk
             /feed/beam-1.6.0/aarch64_cortex-a73/base/printer-support-1.apk
             /feed/targets/qualcommbe/ipq95xx/825a9d3c0166c5993030446b09619906/packages/
       - name: Fetch signed Dropbear update separately from frozen kernel templates

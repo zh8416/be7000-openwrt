@@ -71,8 +71,6 @@ bash "$here/fit.sh"
 cp -a "$PAGES/feed/targets/qualcommbe/ipq95xx/825a9d3c0166c5993030446b09619906/packages/." old/
 echo '74a9de4db3528a297d1049cece05178ca032552eed792a50af504869b89d4497  old/sha256sums.txt' | sha256sum -c -
 (cd old; sha256sum --quiet -c sha256sums.txt)
-theme=$(sed -n 's/^version=//p' "$here/../../extra-packages/luci-theme-arrakis/PKG")
-export ARRAKIS_APK="$PAGES/feed/extra/aarch64_cortex-a73/luci-theme-arrakis-$theme.apk"
 export PRINTER_APK="$PAGES/feed/beam-1.6.0/aarch64_cortex-a73/base/printer-support-1.apk"
 tar -xOf "$SYS_BASE" sysupgrade-xiaomi_be7000/root > original.sq
 unsquashfs -quiet -no-progress -d root original.sq

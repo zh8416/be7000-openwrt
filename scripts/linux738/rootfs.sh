@@ -8,7 +8,7 @@
 # Run from a private build directory on ARM64. root/ is a fresh squashfs extraction.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-: "${SIGN_KEY:?}" "${ARRAKIS_APK:?}" "${VERSION:?}"
+: "${SIGN_KEY:?}" "${VERSION:?}"
 old=825a9d3c0166c5993030446b09619906
 abi=$(cat abi)
 [[ $abi =~ ^[a-f0-9]{32}$ && $abi != "$old" ]]
@@ -25,9 +25,6 @@ mkdir "$stage/preload"
 # can be staged offline and pinned ahead of the official package.
 mkdir "$stage/minimax"
 bash "$repo/scripts/linux738/minimax-adg.sh" "$stage/minimax"
-pkg=$repo/extra-packages/luci-theme-arrakis
-name=luci-theme-arrakis-$(sed -n 's/^version=//p' "$pkg/PKG").apk
-cp "$ARRAKIS_APK" "$stage/themes/$name"
 cp "${PRINTER_APK:?}" "$stage/themes/printer-support-1.apk"
 apk --keys-dir "$PWD/root/etc/apk/keys" verify "$stage/themes/"*.apk
 apk mkndx --keys-dir "$PWD/root/etc/apk/keys" --sign-key "$SIGN_KEY" \
@@ -42,13 +39,13 @@ mapfile -t km < kmods
 test "${#km[@]}" = "$(grep -c '^kmod-' installed.before)"
 test "${#km[@]}" -gt 50
 sed -i "s/$old/$abi/g" root/etc/{apk/world,be7000-release,apk/repositories.d/customfeeds.list}
-# This ABI's target feed is published by this fork, not by upstream. Point only
-# that ABI-specific line at our Pages; leave the shared upstream base/luci
-# feeds untouched so they keep resolving.
-sed -i "/ipq95xx\/$abi\/packages/s|https://timofey-maykov.github.io|https://zh8416.github.io|" \
+# Every aarch64_cortex-a73 feed is mirrored in this fork's Pages. Point the
+# whole repository list at our own repo so no upstream URL remains in the image.
+sed -i "s|https://timofey-maykov.github.io|https://zh8416.github.io|g" \
     root/etc/apk/repositories.d/customfeeds.list
 grep -F "https://zh8416.github.io/be7000-openwrt/feed/targets/qualcommbe/ipq95xx/$abi/packages/packages.adb" \
     root/etc/apk/repositories.d/customfeeds.list
+! grep -q 'timofey-maykov.github.io' root/etc/apk/repositories.d/customfeeds.list
 # Expose the fork's honk feed in the full-rebuild path too, matching the
 # maintenance path. The index is signed with the same key trusted by rootfs.
 mkdir -p root/etc/apk/repositories.d
@@ -59,7 +56,10 @@ https://zh8416.github.io/be7000-openwrt/feed/honk/aarch64_cortex-a73/packages.ad
 HONK
 test -s root/etc/apk/repositories.d/honk.list
 grep -F 'feed/honk/aarch64_cortex-a73/packages.adb' root/etc/apk/repositories.d/honk.list
-ap add --no-scripts --upgrade "kernel=7.3.8~$abi-r1" "${km[@]}" luci-theme-arrakis
+ap add --no-scripts --upgrade "kernel=7.3.8~$abi-r1" "${km[@]}"
+# The base image ships maofan; drop it. Arrakis is no longer installed at all
+# (the ap add line was removed), so only maofan needs purging here.
+ap del --no-scripts luci-theme-maofan
 ap list -I > installed.after
 # The chroot apk cannot reach the network on the runner. Resolve the three
 # stacks' dependency closure on the host with apk's own solver, download the
@@ -81,17 +81,16 @@ meta = json.loads(Path('manifest.json').read_text())['packages']
 for name in ['kernel', *Path('kmods').read_text().splitlines()]:
     if name + '-' + meta[name]['version'] not in after:
         raise SystemExit('Wrong package version for ' + name)
-if {p for p in before if not p.startswith(('kmod-', 'kernel-'))} != {
-        p for p in after if not p.startswith(('kmod-', 'kernel-', 'luci-theme-arrakis-'))}:
+dropped = ('kmod-', 'kernel-', 'luci-theme-arrakis-', 'luci-theme-maofan-')
+if {p for p in before if not p.startswith(dropped)} != {
+        p for p in after if not p.startswith(dropped)}:
     raise SystemExit('Unexpected userspace package change')
 Path('all-kmods').write_text('\n'.join(meta)+'\n')
 PY
 mapfile -t all < all-kmods
 ap add --simulate --no-scripts "${all[@]}" > solver.log
 rm -rf "$stage"
-while IFS= read -r file; do
-    cmp "$pkg/root/$file" "root/$file"
-done < <(cd "$pkg/root"; find . -type f)
+# Arrakis overlay files are not staged any more; its copy is purged above.
 for file in view/status/include/05_be7000.js be7000-credits/credits.json view/be7000-credits/credits.js; do
     path=www/luci-static/resources/$file
     install -m644 "$repo/overlay-files/$path" "root/$path"
@@ -108,9 +107,8 @@ done
 # The ROM config applies on clean boot/reset. sysupgrade restores a saved
 # /etc/config/luci on top of it and the registration scripts leave it alone.
 chroot root /sbin/uci batch <<'UCI'
-set luci.themes.Arrakis=/luci-static/arrakis
 set luci.themes.Nimbus=/luci-static/nimbus
-set luci.main.mediaurlbase=/luci-static/arrakis
+set luci.main.mediaurlbase=/luci-static/nimbus
 commit luci
 UCI
 sed -i -e "s/^VERSION=.*/VERSION=$VERSION/" -e "s/^TAG=.*/TAG=v$VERSION/" \
@@ -136,3 +134,5 @@ test -f root/usr/share/AdGuardHome/update_core.sh
 grep -Fx 'luci-app-openclash-0.47.156' firmware.manifest
 grep -Fx 'honk-2026.12.04.4-r1' firmware.manifest
 grep -Fx 'vmlinux-btf-7.3.8-r1' firmware.manifest
+! grep -Eq '^luci-theme-(arrakis|maofan)-' firmware.manifest
+grep -Eq '^luci-theme-nimbus-' firmware.manifest
