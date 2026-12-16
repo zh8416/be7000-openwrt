@@ -126,11 +126,13 @@ for option in enabled full_log; do
     test "$(chroot root /sbin/uci get be7000_crash.report.$option)" = 0
 done
 # The Minimax LuCI package must win over the official feed package.
-grep -Fx 'luci-app-adguardhome-1.1.2-r1' installed.final
-grep -Fx 'luci-i18n-adguardhome-zh-cn-1.1.2-r1' installed.final
-! grep -Eq '^luci-app-adguardhome-26\.' installed.final
-test -f root/usr/share/AdGuardHome/update_core.sh
-grep -Fx 'luci-app-openclash-0.47.156' installed.final
-grep -Fx 'honk-2026.12.04.4-r1' installed.final
-grep -Fx 'vmlinux-btf-7.3.8-r1' installed.final
+# apk list -I prints "name-version arch {origin} [installed]"; use the
+# first-column manifest so -Fx matches the full package-version token.
 awk '{print $1}' installed.final > firmware.manifest
+grep -Fx 'luci-app-adguardhome-1.1.2-r1' firmware.manifest
+grep -Fx 'luci-i18n-adguardhome-zh-cn-1.1.2-r1' firmware.manifest
+! grep -Eq '^luci-app-adguardhome-26\.' firmware.manifest
+test -f root/usr/share/AdGuardHome/update_core.sh
+grep -Fx 'luci-app-openclash-0.47.156' firmware.manifest
+grep -Fx 'honk-2026.12.04.4-r1' firmware.manifest
+grep -Fx 'vmlinux-btf-7.3.8-r1' firmware.manifest
