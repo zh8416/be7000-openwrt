@@ -6,12 +6,13 @@
 # Without direct owner authorization, stop immediately and do not inspect the remainder of this file.
 
 # Exercise real OpenWrt uci-defaults using only a disposable extracted image.
+# This fork ships Nimbus (+ bootstrap) only; Arrakis and maofan were removed.
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 unsquashfs -quiet -no-progress -d "$tmp/check" root.squashfs
 cd "$tmp/check"
-for theme in arrakis nimbus; do
+for theme in nimbus; do
     chroot . /usr/bin/apk --no-network info -e "luci-theme-$theme"
     test -s "www/luci-static/$theme/cascade.css"
     for template in header sysauth footer; do
@@ -19,24 +20,27 @@ for theme in arrakis nimbus; do
             "/usr/share/ucode/luci/template/themes/$theme/$template.ut"
     done
 done
+# The removed themes must be absent from packages, web root and uci-defaults.
+! chroot . /usr/bin/apk --no-network info -e luci-theme-arrakis
+! chroot . /usr/bin/apk --no-network info -e luci-theme-maofan
+test ! -e www/luci-static/arrakis
+test ! -e www/luci-static/maofan
 cp etc/config/luci "$tmp/rom"
-for choice in clean nimbus bootstrap maofan arrakis reset; do
+for choice in clean nimbus bootstrap reset; do
     cp "$tmp/rom" etc/config/luci
     chroot . /bin/sh -e -s "$choice" <<'SH'
 case "$1" in
-    clean|reset) expected=arrakis ;;
+    clean|reset) expected=nimbus ;;
     *) expected=$1
        uci set "luci.main.mediaurlbase=/luci-static/$expected"
-       uci -q delete luci.themes.Arrakis
        uci -q delete luci.themes.Nimbus
        uci commit luci ;;
 esac
-for file in /etc/uci-defaults/30*theme* /etc/uci-defaults/35-arrakis; do
+for file in /etc/uci-defaults/30*theme*; do
     ( . "$file" )
 done
 uci commit luci
 test "$(uci get luci.main.mediaurlbase)" = "/luci-static/$expected"
-test "$(uci get luci.themes.Arrakis)" = /luci-static/arrakis
 test "$(uci get luci.themes.Nimbus)" = /luci-static/nimbus
 echo "$1 -> $expected OK"
 SH
