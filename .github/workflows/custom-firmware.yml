@@ -165,9 +165,9 @@ jobs:
           PACKAGES: ${{ inputs.packages }}
         run: |
           set -eu
-          python3 - "$PACKAGES" <<'PY'
-          import json, sys
-          names = [x.strip() for x in sys.stdin.read().splitlines() if x.strip()]
+          python3 <<'PY'
+          import json, os
+          names = [x.strip() for x in os.environ["PACKAGES"].splitlines() if x.strip()]
           assert names, "no package names"
           kit = {"schema": "beam-packages-v1", "device": "rc06",
                  "version": "1.6.9", "packages": names}
