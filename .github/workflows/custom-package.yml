@@ -97,20 +97,24 @@ jobs:
       - name: Fetch existing feed contents (to preserve on re-index)
         env:
           FEED_DIR: ${{ inputs.feed_dir }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           mkdir -p existing pages
-          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
-          cd pages
-          git sparse-checkout set --no-cone "/$FEED_DIR/"
-          git fetch -q --filter=blob:none --depth 1 origin gh-pages
-          git checkout -q -B gh-pages FETCH_HEAD
-          echo "--- checked out feed files ---"; ls -la "$FEED_DIR/" || true
-          cp "$FEED_DIR"/*.apk ../existing/ 2>/dev/null || true
-          n=$(ls ../existing/*.apk 2>/dev/null | wc -l)
+          RAW="https://raw.githubusercontent.com/${{ github.repository }}/gh-pages"
+          gh api "repos/${{ github.repository }}/git/trees/gh-pages?recursive=1" \
+            --jq -r ".tree[] | select(.path|startswith(\"$FEED_DIR/\")) | select(.path|endswith(\".apk\")) | .path" \
+            > "$RUNNER_TEMP/existing-apks.txt"
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            name=${path##*/}
+            curl -fsSL "$RAW/$path" -o "existing/$name"
+          done < "$RUNNER_TEMP/existing-apks.txt"
+          n=$(ls existing/*.apk 2>/dev/null | wc -l)
           echo "fetched $n existing apks to preserve"
           [ "$n" -gt 0 ] || { echo "REFUSING to re-index: could not fetch existing feed (would wipe it)" >&2; exit 1; }
+          git clone --filter=blob:none --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
 
       - name: Repack, sign and index
         env:

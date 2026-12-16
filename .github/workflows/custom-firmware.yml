@@ -92,20 +92,29 @@ jobs:
           echo "--- sources ---"; cat "$RUNNER_TEMP/src-args.txt"
 
       - name: Fetch existing feed (preserve on re-index)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           mkdir -p existing pages
-          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
-          cd pages
-          git sparse-checkout set --no-cone "/feed/extra/aarch64_cortex-a73/"
-          git fetch -q --filter=blob:none --depth 1 origin gh-pages
-          git checkout -q -B gh-pages FETCH_HEAD
-          echo "--- checked out feed files ---"; ls -la feed/extra/aarch64_cortex-a73/ || true
-          cp feed/extra/aarch64_cortex-a73/*.apk ../existing/ 2>/dev/null || true
-          n=$(ls ../existing/*.apk 2>/dev/null | wc -l)
+          FEED_DIR=feed/extra/aarch64_cortex-a73
+          RAW="https://raw.githubusercontent.com/${{ github.repository }}/gh-pages"
+          # List existing APKs via the API and download each by raw URL. This
+          # avoids sparse-checkout pitfalls with partial/shallow clones.
+          gh api "repos/${{ github.repository }}/git/trees/gh-pages?recursive=1" \
+            --jq -r ".tree[] | select(.path|startswith(\"$FEED_DIR/\")) | select(.path|endswith(\".apk\")) | .path" \
+            > "$RUNNER_TEMP/existing-apks.txt"
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            name=${path##*/}
+            curl -fsSL "$RAW/$path" -o "existing/$name"
+          done < "$RUNNER_TEMP/existing-apks.txt"
+          n=$(ls existing/*.apk 2>/dev/null | wc -l)
           echo "preserving $n existing apks"
           [ "$n" -gt 0 ] || { echo "REFUSING to re-index: could not fetch existing feed (would wipe it)" >&2; exit 1; }
+          # Fresh clone for publishing below (full gh-pages branch).
+          git clone --filter=blob:none --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
 
       - name: Repack, sign and index
         env:
