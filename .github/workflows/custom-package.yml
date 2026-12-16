@@ -23,9 +23,9 @@ on:
         required: false
         type: string
       feed_dir:
-        description: 'Destination under gh-pages feed/, e.g. custom/aarch64_cortex-a73'
+        description: 'Destination under gh-pages feed/. Default extra/aarch64_cortex-a73 is already in the v1.6.9 firmware source list, so ImageBuilder can pick packages up without a new baseline. Other dirs require adding to customfeeds.list first.'
         required: false
-        default: 'custom/aarch64_cortex-a73'
+        default: 'extra/aarch64_cortex-a73'
         type: string
       publish:
         description: 'Publish to gh-pages. Uncheck for a dry run (build+verify only).'
