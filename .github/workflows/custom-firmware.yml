@@ -1,0 +1,216 @@
+name: custom firmware (source + package -> feed + sysupgrade)
+
+# One-shot pipeline: give one or more third-party sources (GitHub release repo
+# or direct APK URL) and package names. It:
+#   1. fetches those APKs, retags any aarch64_generic/a53/a72/a76 userland to
+#      aarch64_cortex-a73, re-signs with our key, keeps existing feed content,
+#      and publishes to gh-pages feed/extra/aarch64_cortex-a73.
+#   2. builds a kit from the package names and runs ImageBuilder against our
+#      own v1.6.9 baseline + our feed, so the packages are baked into the
+#      squashfs (they are part of the image, not apk-installed at runtime).
+#   3. uploads the sysupgrade as an artifact.
+#
+# Constraints:
+#   * Never touches the tag-driven linux738.yml or build.yml.
+#   * APKs containing *.ko are refused (kmod vermagic is tied to Linux 7.3.8
+#     ABI 4414b3b2... and cannot be fixed by a tag rewrite). If the firmware
+#     needs a new kmod, that is a separate kernel-tree rebuild.
+#   * Dependency resolution for userland packages is done by apk's solver in
+#     ImageBuilder; missing packages fail loudly (no call to the upstream store).
+#   * Packages baked into the image are immutable parts of that ROM; they do
+#     not "upgrade" in place. To change them, re-run this workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: 'Sources, one per line: "owner/repo" (latest release) or "owner/repo@tag", or "https://.../pkg.apk" direct APK URL.'
+        required: true
+        type: string
+      packages:
+        description: 'Package names to bake in, one per line (exact apk name, e.g. gzip).'
+        required: true
+        type: string
+      publish_feed:
+        description: 'Publish the re-signed packages to gh-pages first (needed before firmware build).'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-firmware
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/custom-package.py
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare signing key
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$APK_SIGNING_KEY" ] || { echo "APK_SIGNING_KEY not set" >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          umask 022
+
+      - name: Build source args
+        env:
+          SOURCES: ${{ inputs.sources }}
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -eu
+          : > "$RUNNER_TEMP/src-args.txt"
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$line" ] && continue
+            case "$line" in
+              https://*.apk) printf -- '--url\t%s\n' "$line" >> "$RUNNER_TEMP/src-args.txt" ;;
+              */*)
+                repo=${line%%@*}; tag=${line#*@}
+                printf -- '--repo\t%s\n' "$repo" >> "$RUNNER_TEMP/src-args.txt"
+                [ "$tag" != "$line" ] && printf -- '--tag\t%s\n' "$tag" >> "$RUNNER_TEMP/src-args.txt" ;;
+              *) echo "Unrecognised source: $line" >&2; exit 1 ;;
+            esac
+          done <<EOF
+          $SOURCES
+          EOF
+          echo "--- sources ---"; cat "$RUNNER_TEMP/src-args.txt"
+
+      - name: Fetch existing feed (preserve on re-index)
+        run: |
+          set -eu
+          mkdir -p existing pages
+          git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+          cd pages
+          git sparse-checkout set --no-cone "/feed/extra/aarch64_cortex-a73/"
+          cp feed/extra/aarch64_cortex-a73/*.apk ../existing/ 2>/dev/null || true
+          echo "preserving $(ls ../existing/*.apk 2>/dev/null | wc -l) existing apks"
+
+      - name: Repack, sign and index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p out
+          mapfile -t ARGS < <(tr '\t' '\n' < "$RUNNER_TEMP/src-args.txt")
+          docker run --rm \
+            -e GH_TOKEN \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/out:/out" \
+            -v "$PWD/existing:/existing:ro" \
+            -v "$RUNNER_TEMP/key.pem:/key.pem:ro" \
+            alpine:edge sh -ec '
+              apk add -q --no-cache python3 apk-tools openssl curl
+              python3 /scripts/custom-package.py \
+                --out /out --key /key.pem --merge-dir /existing "$@"
+            ' sh "${ARGS[@]}"
+          rm -f "$RUNNER_TEMP/key.pem"
+          test -s out/packages.adb
+          ls out
+
+      - name: Publish feed to gh-pages
+        if: inputs.publish_feed
+        run: |
+          set -eu
+          cd pages
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          FEED_DIR=feed/extra/aarch64_cortex-a73
+          for i in 1 2 3 4 5; do
+            git fetch -q --filter=blob:none --depth 1 origin gh-pages
+            git checkout -q -B gh-pages FETCH_HEAD
+            mkdir -p "$FEED_DIR"
+            find "$FEED_DIR" -maxdepth 1 -name '*.apk' -delete
+            cp ../out/*.apk ../out/packages.adb "$FEED_DIR/"
+            git add -A "$FEED_DIR"
+            if git diff --cached --quiet; then echo "feed unchanged"; exit 0; fi
+            git commit -q -m "feed: custom firmware packages"
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
+
+  firmware:
+    needs: feed
+    if: inputs.publish_feed
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 95
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Generate kit from package names
+        id: kit
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -eu
+          python3 - "$PACKAGES" <<'PY'
+          import json, sys
+          names = [x.strip() for x in sys.stdin.read().splitlines() if x.strip()]
+          assert names, "no package names"
+          kit = {"schema": "beam-packages-v1", "device": "rc06",
+                 "version": "1.6.9", "packages": names}
+          open("kit.json", "w").write(json.dumps(kit))
+          print("kit:", json.dumps(kit))
+          PY
+
+      - name: Resolve stable release and build missing packages
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B scripts/imagebuilder/test.py
+          sudo apt-get update -qq && sudo apt-get install -y squashfs-tools
+          python3 -B scripts/imagebuilder/resolve.py
+
+      - name: Checkout feed
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          persist-credentials: false
+          path: pages
+          sparse-checkout: ${{ steps.resolve.outputs.paths }}
+
+      - name: Build and verify personal image
+        run: |
+          scripts/imagebuilder/build.sh base.bin pages/feed kit.json output release.json
+          (cd output && sha256sum -c sha256sums.txt)
+
+      - name: Upload sysupgrade
+        uses: actions/upload-artifact@v4
+        with:
+          archive: false
+          path: output/*-sysupgrade.bin
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-firmware-meta-${{ github.run_id }}
+          path: |
+            output/*.json
+            output/*.manifest
+            output/*.txt
+          if-no-files-found: error
+          retention-days: 3
