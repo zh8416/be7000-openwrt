@@ -101,26 +101,22 @@ jobs:
         run: |
           set -eu
           mkdir -p existing pages
-          RAW="https://raw.githubusercontent.com/${{ github.repository }}/gh-pages"
+          API="https://api.github.com/repos/${{ github.repository }}/contents"
+          DIR="$FEED_DIR"; case "$DIR" in feed/*) ;; *) DIR="feed/$DIR" ;; esac
           curl -fsSL -H "Authorization: Bearer ${{ github.token }}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/git/trees/gh-pages?recursive=1" \
-            -o "$RUNNER_TEMP/tree.json"
-          python3 - "$FEED_DIR" "$RUNNER_TEMP/tree.json" > "$RUNNER_TEMP/existing-apks.txt" <<'PY'
+            "$API/$DIR?ref=gh-pages" -o "$RUNNER_TEMP/listing.json"
+          python3 - "$RUNNER_TEMP/listing.json" "$RUNNER_TEMP/existing-apks.txt" <<'PY'
           import json, sys
-          prefix, treefile = sys.argv[1], sys.argv[2]
-          prefix = prefix[5:] if prefix.startswith("feed/") else prefix
-          tree = json.load(open(treefile))
-          for x in tree.get("tree", []):
-              p = x.get("path", "")
-              p = p[5:] if p.startswith("feed/") else p
-              if p.startswith(prefix + "/") and p.endswith(".apk"):
-                  print("feed/" + p)
+          listing = json.load(open(sys.argv[1]))
+          with open(sys.argv[2], "w") as out:
+              for x in listing:
+                  if x.get("type") == "file" and x["name"].endswith(".apk"):
+                      out.write(x["name"] + "\t" + x["download_url"] + "\n")
           PY
-          while IFS= read -r path; do
-            [ -n "$path" ] || continue
-            name=${path##*/}
-            curl -fsSL "$RAW/$path" -o "existing/$name"
+          while IFS=$'\t' read -r name url; do
+            [ -n "$name" ] || continue
+            curl -fsSL -H "Authorization: Bearer ${{ github.token }}" "$url" -o "existing/$name"
           done < "$RUNNER_TEMP/existing-apks.txt"
           n=$(ls existing/*.apk 2>/dev/null | wc -l)
           echo "fetched $n existing apks to preserve"
