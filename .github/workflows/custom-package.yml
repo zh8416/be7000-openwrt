@@ -109,11 +109,13 @@ jobs:
           python3 - "$FEED_DIR" "$RUNNER_TEMP/tree.json" > "$RUNNER_TEMP/existing-apks.txt" <<'PY'
           import json, sys
           prefix, treefile = sys.argv[1], sys.argv[2]
+          prefix = prefix[5:] if prefix.startswith("feed/") else prefix
           tree = json.load(open(treefile))
           for x in tree.get("tree", []):
               p = x.get("path", "")
+              p = p[5:] if p.startswith("feed/") else p
               if p.startswith(prefix + "/") and p.endswith(".apk"):
-                  print(p)
+                  print("feed/" + p)
           PY
           while IFS= read -r path; do
             [ -n "$path" ] || continue
