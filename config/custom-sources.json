@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "profiles": {
+    "default": {
+      "description": "Pinned third-party APK sources for one-shot BE7000 firmware builds.",
+      "base_manifest": "openwrt-qualcommbe-ipq95xx-xiaomi_be7000.manifest",
+      "repos": [
+        "kenzok8/small@92-x86_64-25.12.0"
+      ],
+      "urls": [],
+      "packages": {}
+    },
+    "none": {
+      "description": "Base-feed only; reject packages that are not in the baseline manifest.",
+      "base_manifest": "openwrt-qualcommbe-ipq95xx-xiaomi_be7000.manifest",
+      "repos": [],
+      "urls": [],
+      "packages": {}
+    }
+  }
+}

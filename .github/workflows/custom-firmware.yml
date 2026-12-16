@@ -1,7 +1,8 @@
 name: custom firmware (source + package -> feed + sysupgrade)
 
-# One-shot pipeline: give one or more third-party sources (GitHub release repo
-# or direct APK URL) and package names. It:
+# One-shot pipeline: give package names only. Preset sources are resolved from
+# config/custom-sources.json, with packages already in the baseline manifest
+# keeping the base feed unless explicitly overridden. It:
 #   1. fetches those APKs, retags any aarch64_generic/a53/a72/a76 userland to
 #      aarch64_cortex-a73, re-signs with our key, keeps existing feed content,
 #      and publishes to gh-pages feed/extra/aarch64_cortex-a73.
@@ -23,13 +24,19 @@ name: custom firmware (source + package -> feed + sysupgrade)
 on:
   workflow_dispatch:
     inputs:
-      sources:
-        description: 'Sources, one per line: "owner/repo" (latest release) or "owner/repo@tag", or "https://.../pkg.apk" direct APK URL.'
+      packages:
+        description: 'Package names to bake in, one per line (exact apk name). Preset sources are resolved automatically.'
         required: true
         type: string
-      packages:
-        description: 'Package names to bake in, one per line (exact apk name, e.g. gzip).'
-        required: true
+      source_profile:
+        description: 'Preset source profile in config/custom-sources.json. default pins third-party releases and keeps base packages.'
+        required: false
+        default: 'default'
+        type: string
+      sources_override:
+        description: 'Optional manual sources, one per line: owner/repo[@tag] or https://.../pkg.apk. Overrides preset mapping and base priority.'
+        required: false
+        default: ''
         type: string
       publish_feed:
         description: 'Publish the re-signed packages to gh-pages first (needed before firmware build).'
@@ -55,6 +62,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            config/custom-sources.json
+            openwrt-qualcommbe-ipq95xx-xiaomi_be7000.manifest
+            scripts/custom-source-map.py
             scripts/custom-package.py
           sparse-checkout-cone-mode: false
 
@@ -68,28 +78,20 @@ jobs:
           printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
           umask 022
 
-      - name: Build source args
+      - name: Resolve preset sources from package names
         env:
-          SOURCES: ${{ inputs.sources }}
           PACKAGES: ${{ inputs.packages }}
+          SOURCES_OVERRIDE: ${{ inputs.sources_override }}
+          SOURCE_PROFILE: ${{ inputs.source_profile }}
         run: |
           set -eu
-          : > "$RUNNER_TEMP/src-args.txt"
-          while IFS= read -r line || [ -n "$line" ]; do
-            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [ -z "$line" ] && continue
-            case "$line" in
-              https://*.apk) printf -- '--url\t%s\n' "$line" >> "$RUNNER_TEMP/src-args.txt" ;;
-              */*)
-                repo=${line%%@*}; tag=${line#*@}
-                printf -- '--repo\t%s\n' "$repo" >> "$RUNNER_TEMP/src-args.txt"
-                [ "$tag" != "$line" ] && printf -- '--tag\t%s\n' "$tag" >> "$RUNNER_TEMP/src-args.txt" ;;
-              *) echo "Unrecognised source: $line" >&2; exit 1 ;;
-            esac
-          done <<EOF
-          $SOURCES
-          EOF
-          echo "--- sources ---"; cat "$RUNNER_TEMP/src-args.txt"
+          python3 scripts/custom-source-map.py \
+            --profile "$SOURCE_PROFILE" \
+            --out-args "$RUNNER_TEMP/src-args.txt" \
+            --out-kit "$RUNNER_TEMP/kit-packages.txt" \
+            --out-report "$RUNNER_TEMP/source-report.txt"
+          cat "$RUNNER_TEMP/source-report.txt"
+          echo "--- args ---"; cat "$RUNNER_TEMP/src-args.txt"
 
       - name: Fetch existing feed (preserve on re-index)
         env:
@@ -139,7 +141,7 @@ jobs:
             alpine:edge sh -ec '
               apk add -q --no-cache python3 apk-tools openssl curl
               python3 /scripts/custom-package.py \
-                --out /out --key /key.pem --merge-dir /existing "$@"
+                --out /out --key /key.pem --merge-dir /existing --allow-empty "$@"
             ' sh "${ARGS[@]}"
           rm -f "$RUNNER_TEMP/key.pem"
           test -s out/packages.adb

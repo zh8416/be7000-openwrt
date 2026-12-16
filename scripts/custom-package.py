@@ -14,14 +14,16 @@ Design constraints (do not remove):
 
 Usage:
   custom-package.py --out DIR --key KEY.pem \
-      --repo OWNER/NAME [--tag TAG] [--pattern GLOB] \
-      [--url URL] [--package NAME ...]
+      --repo OWNER/NAME[@TAG] [--tag TAG] [--pattern GLOB] \
+      [--url URL] [--package NAME ...] [--exact-package NAME ...] \
+      [--merge-dir DIR] [--allow-empty]
 
   Sources may be combined: --repo pulls release assets from GitHub (one or
-  more --repo allowed), --url takes a direct APK URL (repeatable, supports a
-  directory listing that ends in .apk). --package filters by package name if
-  given (substring match), otherwise all eligible APKs from the sources are
-  repacked.
+  more --repo allowed, each may pin its own @TAG), --url takes a direct APK
+  URL (repeatable). --package filters by package name (substring) and
+  --exact-package filters by exact apk name. With --merge-dir, existing APKs
+  are carried into the new index; --allow-empty permits a re-index with zero
+  newly repacked packages (the index must still contain carried APKs).
 """
 import argparse
 import json
@@ -161,10 +163,14 @@ def collect_sources(args):
     apks = []
     token = os.environ.get("GH_TOKEN")
 
-    for repo in args.repo:
-        print(f"repo source: {repo}")
+    for spec in args.repo:
+        repo, sep, inline_tag = spec.partition("@")
+        if "/" not in repo:
+            raise RuntimeError(f"invalid repo source: {spec}")
+        tag = inline_tag if sep else args.tag
+        print(f"repo source: {repo} tag={tag or 'latest'}")
         api = f"https://api.github.com/repos/{repo}/releases"
-        api += f"/tags/{urllib.parse.quote(args.tag)}" if args.tag else "/latest"
+        api += f"/tags/{urllib.parse.quote(tag)}" if tag else "/latest"
         req = urllib.request.Request(api, headers={
             "User-Agent": "be7000-custom-package",
             "Accept": "application/vnd.github+json",
@@ -203,16 +209,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--key", required=True, type=Path)
-    ap.add_argument("--repo", action="append", default=[], help="owner/name (repeatable)")
-    ap.add_argument("--tag", help="release tag for --repo (default: latest)")
+    ap.add_argument("--repo", action="append", default=[], help="owner/name[@tag] (repeatable)")
+    ap.add_argument("--tag", help="default release tag for --repo entries without @tag")
     ap.add_argument("--pattern", help="regex filter on asset filenames")
     ap.add_argument("--url", action="append", default=[], help="direct APK URL (repeatable)")
     ap.add_argument("--package", action="append", default=[], help="name substring filter (repeatable)")
+    ap.add_argument("--exact-package", action="append", default=[], help="exact apk name filter (repeatable)")
     ap.add_argument("--merge-dir", help="existing feed dir: keep its APKs and re-index them together with new packages")
+    ap.add_argument("--allow-empty", action="store_true", help="allow re-index with zero new packages when --merge-dir has APKs")
     args = ap.parse_args()
 
-    if not args.repo and not args.url:
-        ap.error("need --repo and/or --url")
+    if not args.repo and not args.url and not (args.merge_dir and args.allow_empty):
+        ap.error("need --repo/--url or --merge-dir with --allow-empty")
     if not args.key.exists():
         ap.error(f"key not found: {args.key}")
 
@@ -221,6 +229,9 @@ def main():
     pubdir.mkdir(exist_ok=True)
 
     srcdir, apks = collect_sources(args)
+    if args.exact_package:
+        exact = set(args.exact_package)
+        apks = [p for p in apks if yaml_scalar(adbdump(p), "name") in exact]
     if args.package:
         def wanted(p):
             dump = adbdump(p)
@@ -228,7 +239,7 @@ def main():
             return any(w.lower() in n.lower() for w in args.package)
         apks = [p for p in apks if wanted(p)]
 
-    if not apks:
+    if not apks and not args.allow_empty:
         raise RuntimeError("no APKs selected after filtering")
 
     # A release often ships the same package for many architectures. Repack
@@ -263,7 +274,11 @@ def main():
             print(f"  SKIP: {exc}", file=sys.stderr)
             refused.append(str(exc))
 
-    if not built:
+    if not built and args.exact_package:
+        raise RuntimeError(
+            "none of the requested exact packages was found in the preset sources"
+        )
+    if not built and not args.allow_empty:
         raise RuntimeError("no packages were repacked (all refused or filtered out)")
     if refused:
         (args.out / "REFUSED.txt").write_text("\n".join(refused) + "\n")
@@ -289,6 +304,9 @@ def main():
             index_apks.append(dest)
             carried += 1
         print(f"  carried over {carried} existing APKs from {merge}")
+
+    if not index_apks:
+        raise RuntimeError("REFUSING to build an empty feed index")
 
     run("apk", "mkndx", "--allow-untrusted", "--sign-key", str(args.key),
         "-o", str(args.out / "packages.adb"), *[str(p) for p in index_apks])
