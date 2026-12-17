@@ -88,12 +88,12 @@
 
 Run workflow 平时只填一个参数：
 
-- `packages`：要固化进固件的包名，每行一个（apk 的精确 name，如 `honk`）。
+- `packages`：要固化进固件的包名（apk 的精确 name，如 `honk`）。多个用空格或逗号分隔，也兼容换行和分号；GitHub 表单是单行输入框，建议用逗号或空格。
 
 高级参数：
 
 - `source_profile`：默认 `default`；需要只跑基线包时选 `none`。
-- `sources_override`：临时手工源，每行一个 `owner/repo[@tag]` 或 `https://.../xxx.apk`；会覆盖预置映射与基础源优先。
+- `sources_override`：临时手工源，多个用空格或逗号分隔，每条为 `owner/repo[@tag]` 或 `https://.../xxx.apk`；会覆盖预置映射与基础源优先。
 - `publish_feed`：默认 true（先发 feed 再出固件）。
 
 两个 job 自动串联：
