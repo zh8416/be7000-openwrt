@@ -29,8 +29,18 @@ def require(condition, message):
         raise ResolveError(message)
 
 
-def env_lines(name):
-    return [line.strip() for line in os.environ.get(name, "").splitlines() if line.strip()]
+def split_items(value):
+    """Split a form input into items.
+
+    GitHub's workflow_dispatch string input is a single-line box even when the
+    help text says "one per line", so accept every common separator: newline,
+    space, comma and semicolon (ASCII and full-width).
+    """
+    return [part for part in re.split(r"[\s,，;；]+", value or "") if part]
+
+
+def env_items(name):
+    return split_items(os.environ.get(name, ""))
 
 
 def normalise_source(spec):
@@ -75,7 +85,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        packages = env_lines("PACKAGES")
+        packages = env_items("PACKAGES")
         require(bool(packages), "PACKAGES is empty")
         require(args.config.is_file(), f"config not found: {args.config}")
 
@@ -107,7 +117,7 @@ def main():
             selected_packages.add(name)
             arg_rows.append(f"--exact-package\t{name}")
 
-        override_sources = env_lines("SOURCES_OVERRIDE") or env_lines("SOURCES")
+        override_sources = env_items("SOURCES_OVERRIDE") or env_items("SOURCES")
         if override_sources:
             report.append("manual source override: base-feed priority disabled")
             for spec in override_sources:

@@ -1,4 +1,4 @@
-name: custom firmware (source + package -> feed + sysupgrade)
+name: 定制固件（包名 → 预置源 → feed → sysupgrade）
 
 # One-shot pipeline: give package names only. Preset sources are resolved from
 # config/custom-sources.json, with packages already in the baseline manifest
@@ -25,21 +25,21 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: 'Package names to bake in, one per line (exact apk name). Preset sources are resolved automatically.'
+        description: '要固化进固件的包名（精确 apk 名）；多个用空格或逗号分隔，预置源自动解析。'
         required: true
         type: string
       source_profile:
-        description: 'Preset source profile in config/custom-sources.json. default pins third-party releases and keeps base packages.'
+        description: '预置源配置名（config/custom-sources.json）；默认锁定第三方版本并保留基础包。'
         required: false
         default: 'default'
         type: string
       sources_override:
-        description: 'Optional manual sources, one per line: owner/repo[@tag] or https://.../pkg.apk. Overrides preset mapping and base priority.'
+        description: '手工指定源，多个用空格或逗号分隔：owner/repo[@tag] 或 https://.../pkg.apk；会覆盖预置映射与基础包优先规则。'
         required: false
         default: ''
         type: string
       publish_feed:
-        description: 'Publish the re-signed packages to gh-pages first (needed before firmware build).'
+        description: '先发布重签名包到 gh-pages，再构建固件（默认开启）。'
         required: false
         default: true
         type: boolean
