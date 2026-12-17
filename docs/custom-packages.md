@@ -109,6 +109,24 @@ Run workflow 平时只填一个参数：
 
 参数与主工作流一致，多一个 `publish=false` 可 dry-run（只构建验签不发布）。
 
+## 源码编译工作流：`.github/workflows/source-build.yml`（无成品 apk 时用）
+
+当第三方只有源码（如 `kenzok8/small-package` 这种 src-git 仓库）、没有可拉的成品 apk release 时，用这条。表单只填两样：
+
+- `repo_url`：源码仓库 URL，`https://github.com/owner/repo` 或 `.git` 结尾均可。
+- `packages`：要编译的包名（Makefile 里的 `PKG_NAME`），多个用空格/逗号分隔。
+
+高级参数：`repo_ref` 锁提交/tag（强烈建议填，便于复现）；`feed_name` 一般不动；`publish` 取消勾选可 dry-run。
+
+流程：复用 `build.yml` 的 openwrt `d958caf` 源码树与移植补丁 → 把你的仓库作为 `src-git` feed 加入 → `scripts/feeds install` 目标包 → `make package/<包名>/compile` → 用自有密钥验签/重签/建索引 → 发到 `feed/extra/aarch64_cortex-a73/`。之后可用 `custom firmware` 把包固化进固件。
+
+要点：
+
+- **为什么能用 6.18 源码树给 7.3.8 固件编包**：用户态包（LuCI/代理客户端/工具）不绑内核 ABI，只要架构是 `aarch64_cortex-a73`、musl 兼容即可，与 7.3.8 内核线解耦。
+- **依赖**：由 OpenWrt 构建系统按 Makefile 解析；`kmod-*` 依赖由基线 feed 提供，本工作流**拒绝**把编译出的 `.ko` 发进用户态 feed（kmod 必须回 7.3.8 内核树编，见下节）。
+- **耗时**：首次要编 toolchain，可能 1–3 小时；后续 Actions 缓存命中会快很多。
+- 编译底座锁定在 `patches/port/BASE` 的 commit，与固件发布源同源。
+
 ## 关于版本变化
 
 预置源默认写死 `@tag`，所以同一份配置每次跑都会拉到同一版本。想升级第三方包时，改 `config/custom-sources.json` 里的 tag 或 apk 直链再跑，得到的是一个**全新的一次性固件**，不会“在线升级”旧包。
