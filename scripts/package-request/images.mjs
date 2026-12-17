@@ -65,7 +65,7 @@ async function handle(req, env) {
     kit;
   if (post) {
     const size = Number(req.headers.get("content-length"));
-    if (!size || size > 8192) return json("invalid", 413);
+    if (!size || size > 16384) return json("invalid", 413);
     const data = await req.json().catch(() => null);
     if (
       !data ||
@@ -73,7 +73,7 @@ async function handle(req, env) {
       typeof data.version !== "string" ||
       !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(data.version) ||
       data.device !== "rc06" ||
-      Object.keys(data).length !== 4
+      Object.keys(data).length !== ("after" in data ? 5 : 4)
     )
       return json("profile", 400);
     const names = data.packages;
@@ -91,6 +91,16 @@ async function handle(req, env) {
       version: data.version,
       packages: names.sort(),
     };
+    if ("after" in data) {
+      const a = data.after;
+      if (!a || !["overlay", "extroot"].includes(a.target) ||
+          Object.keys(a).length !== 2 || !Array.isArray(a.packages) ||
+          !a.packages.length || a.packages.length > names.length ||
+          new Set(a.packages).size !== a.packages.length ||
+          !a.packages.every(n => names.includes(n) && !n.startsWith("kmod-")))
+        return json("invalid", 400);
+      kit.after = { target: a.target, packages: a.packages.sort() };
+    }
     id = await digest(JSON.stringify(kit));
   }
   const web = async (path) => {
@@ -119,6 +129,7 @@ async function handle(req, env) {
     post &&
     (!row ||
       row.state === "expired" ||
+      (row.state === "too_large" && now - row.checked >= 86400) ||
       (row.state === "failed" && now - row.checked >= 120))
   ) {
     const allowed = new Set(
@@ -135,7 +146,8 @@ async function handle(req, env) {
  AND (SELECT count(*) FROM image_jobs WHERE state IN ('queued','building') AND created>?)<4
  ON CONFLICT(id) DO UPDATE SET created=excluded.created,checked=excluded.checked,state='queued',
  run=NULL,artifact=NULL,sha=NULL,filename=NULL,expires=NULL
- WHERE (image_jobs.state='failed' AND image_jobs.checked<=?) OR image_jobs.expires<=?`,
+ WHERE (image_jobs.state='failed' AND image_jobs.checked<=?) OR image_jobs.expires<=?
+ OR (image_jobs.state='too_large' AND image_jobs.checked<=?)`,
       id,
       now,
       now,
@@ -143,6 +155,7 @@ async function handle(req, env) {
       now - 6000,
       now - 120,
       now + 30,
+      now - 86400,
     ).run();
     if (!taken.meta.changes) {
       row = await get();
@@ -172,7 +185,7 @@ async function handle(req, env) {
       "beam-rc06-" +
       kit.version +
       "-custom-" +
-      (await digest(JSON.stringify(kit.packages).replaceAll(",", ", "))).slice(
+      (await digest(JSON.stringify(kit.after ? [kit.packages, kit.after.target, kit.after.packages] : kit.packages).replaceAll(",", ", "))).slice(
         0,
         12,
       ) +
@@ -248,7 +261,16 @@ async function handle(req, env) {
   if (data.conclusion === "success") {
     const a = await github(env, "runs/" + row.run + "/artifacts");
     if (!a.ok) throw Error();
-    const file = (await a.json()).artifacts.find(
+    const { artifacts } = await a.json();
+    if (artifacts.some(f => f.name === `beam-too-large-${row.run}` && !f.expired)) {
+      await sql(
+        "UPDATE image_jobs SET state='too_large',filename=NULL WHERE id=? AND run=?",
+        id,
+        row.run,
+      ).run();
+      return show(await get());
+    }
+    const file = artifacts.find(
       (f) => f.name === row.filename && !f.expired,
     );
     if (

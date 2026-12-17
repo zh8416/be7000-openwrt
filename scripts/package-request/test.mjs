@@ -126,7 +126,7 @@ try {
       method:'POST',headers:{Origin:host,'Content-Type':'application/json','Content-Length':String(body.length)},body
     }:{}),env);
   };
-  let dispatches=0,stable='1.6.7';
+  let oversized=false,dispatches=0,stable='1.6.7';
   globalThis.fetch=async(url,opts)=>{
     if (url.startsWith(host+"/")) assert.equal(opts.redirect,"manual");
     if(url===host+'/stable.json')return Response.json({rc06:stable});
@@ -137,6 +137,7 @@ try {
       return Response.json({workflow_run_id:87+dispatches});
     }
     if(url.endsWith('/runs/88'))return Response.json({id:88,head_branch:'main',event:'workflow_dispatch',path:'.github/workflows/imagebuilder.yml',status:'completed',conclusion:'success'});
+    if(oversized && url.endsWith('/runs/88/artifacts'))return Response.json({artifacts:[{name:'beam-too-large-88'}]});
     if(url.endsWith('/runs/88/artifacts'))return Response.json({artifacts:[{id:32,name:'beam-rc06-1.6.7-custom-24bca91acbf9-sysupgrade.bin',digest:'sha256:'+'a'.repeat(64),expires_at:new Date(Date.now()+7200000).toISOString()}]});
     if(url.endsWith('/artifacts/32/zip'))return Response.redirect('https://example.blob.core.windows.net/test');
     throw Error('unexpected endpoint');
@@ -156,9 +157,27 @@ try {
   assert.equal((await image('',path+'/download')).status,302);
   db.exec('UPDATE image_jobs SET expires=1');
   assert.equal((await image('',path+'/download')).status,409);
+  oversized=true;
+  db.exec("UPDATE image_jobs SET state='building',checked=0,artifact=NULL,sha=NULL,expires=NULL");
+  assert.equal((await (await image('',path)).json()).state,'too_large');
+  assert.equal((await image('',path+'/download')).status,409);
+  assert.equal((await (await image(kit)).json()).state,'too_large');
+  assert.equal(dispatches,1);
   stable='1.6.8';
   assert.equal((await image(kit)).status,409);
   assert.equal((await (await image({...kit,version:stable,packages:['nload']})).json()).state,'queued');
   assert.equal(dispatches,2);
+  const fresh = {...kit,version:stable};
+  const after = {target:'extroot',packages:['luci-app-p910nd']};
+  for (const bad of [null,{}, {...after,target:'usb'}, {...after,url:'untrusted'},
+      ...[[],['kmod-usb-printer'], ['nload'], [...after.packages,...after.packages]].map(packages=>({...after,packages}))])
+    assert.equal((await image({...fresh,after:bad})).status,400);
+  const deferred=await (await image({...fresh,after})).json();
+  assert.equal(deferred.state,'queued');
+  assert.equal((await (await image({...fresh,after})).json()).id,deferred.id);
+  const active=await (await image({...fresh,after:{...after,target:'overlay'}})).json();
+  assert.equal(active.state,'queued');
+  assert.notEqual(active.id,deferred.id);
+  assert.notEqual(active.filename,deferred.filename);
   console.log('PASS image validation, dispatch deduplication, run and artifact binding, expiration');
 } finally { globalThis.fetch=savedFetch; }
